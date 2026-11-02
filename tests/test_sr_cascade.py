@@ -45,7 +45,8 @@ def _make_stage(monkeypatch, model: str, scale):
     monkeypatch.setattr(sr_stage, "SRRunner", _FakeSRRunner)
     monkeypatch.setattr(dl_mod, "download_model", lambda info: "fake.pth")
     monkeypatch.setattr(
-        reg_mod, "get_model", lambda name, task=None: types.SimpleNamespace(name=name)
+        reg_mod, "get_model",
+        lambda name, task=None: types.SimpleNamespace(name=name, kind="frame"),
     )
     return UpscaleStage(UpscaleConfig(enabled=True, model=model, scale=scale))
 

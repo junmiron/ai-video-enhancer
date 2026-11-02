@@ -35,6 +35,7 @@ License: Apache-2.0 (c) 2025 Bytedance Ltd. — see ``vendor/NOTICE.md``.
 from __future__ import annotations
 
 import gc
+import sys  # noqa: F401 - frozen check below (vendored tqdm bars disabled under console=False GUI builds)
 import logging
 from pathlib import Path
 from typing import Sequence
@@ -42,6 +43,24 @@ from typing import Sequence
 import numpy as np
 
 log = logging.getLogger(__name__)
+
+# Vendored SeedVR draws progress bars via stdlib ``tqdm``. Under the frozen GUI build there is no usable console,
+# and our own UI reports progress — disable vendor-side bars up front to avoid BrokenPipeError/ValueError on stdout writes.
+if getattr(sys, "frozen", False):
+    try:
+        from functools import wraps as _wraps
+
+        orig_init = __import__("tqdm").tqdm.__init__
+
+        @_wraps(orig_init)
+        def silent_tqdm_init(self, *args, **kwargs):  # noqa: D401,E732
+            kwargs.setdefault("disable", True)
+            return orig_init(self, *args, **kwargs)
+
+        __import__("tqdm").tqdm.__init__ = silent_tqdm_init   # type: ignore[method-assign]
+    except Exception:
+        pass  # vendor may not use stdlib tqdm; nothing to do
+
 
 
 class SeedVrError(RuntimeError):
@@ -312,6 +331,22 @@ class SeedVrRunner:
         )
         self._runner = runner
 
+
+    def unload(self) -> None:  # noqa - cleanup must never fail a job.
+        """Move DiT/VAE off GPU; drop references so VRAM can be reused by later stages."""
+        try:
+            runr = getattr(self, "_runner", None)
+            if runr is not None and hasattr(runr, "dit") and runr.dit.parameters():
+                dev_r = next(runr.dit.parameters()).device
+                if str(dev_r).startswith("cuda"):
+                    runr.dit.to("cpu")
+            if runr is not None and hasattr(runr, "vae") and runr.vae.parameters():
+                dev_v = next(runr.vae.parameters()).device
+                if str(dev_v).startswith("cuda"):
+                    runr.vae.to("cpu")
+            setattr(self, "_runner", None)
+        except Exception:  # pragma: no cover - cleanup must never fail a job.
+            pass
     # -- inference ---------------------------------------------------------------
 
     def __call__(self, frames: Sequence[np.ndarray]) -> list[np.ndarray]:
@@ -417,7 +452,25 @@ class SeedVrRunner:
 
         for idx, s in enumerate(starts):
             e = min(s + window, T)
+            clip_len = e - s   # unpadded frames this window covers on the segment timeline
             out_np = self._process_clip(x_cthw[:, s:e])  # (n,out_h,out_w,3) float32 [-1,1]
+            if out_np.shape[0] != clip_len:
+                log.debug(
+                    "SeedVR: window [%d:%d] produced %d frames; aligning to segment span of %d",
+                    s,
+                    e,
+                    out_np.shape[0],
+                    clip_len,
+                )
+                # _process_clip pads input for the VAE temporal factor and trims back;
+                # align every window's output exactly to its segment-span positions so
+                # overlap blending never sees a length mismatch.
+                if out_np.shape[0] > clip_len:
+                    out_np = np.ascontiguousarray(out_np[:clip_len])  # drop trailing padded frames
+                elif out_np.shape[0] < clip_len:   # defensive: replicate the last frame to fill the span
+                    last_row = np.ascontiguousarray(out_np[-1:])
+                    pad = np.repeat(last_row, clip_len - out_np.shape[0], axis=0)
+                    out_np = np.concatenate([out_np, pad], axis=0)
 
             n = out_np.shape[0]
             wts = np.ones(n, dtype=np.float32)

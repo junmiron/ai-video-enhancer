@@ -111,9 +111,10 @@ def test_cancel_mid_run(worker, tmp_path):
     cfg["output_codec"] = "x265-10bit-anime"
     cmd_q.put({"cmd": "run", "job_id": "t2", "input_path": clip, "output_path": out, "cfg": cfg})
 
-    # Wait until the job is demonstrably mid-run (first per-segment progress).
+    # Wait until the job is demonstrably mid-run (first per-stage progress). With eager
+    # per-segment stage execution the first event may come from any chain stage (e.g. "qa").
     _events, prog = _wait_for(evt_q, {"stage_progress"}, timeout=600)
-    assert prog is not None and prog["stage"] == "process"
+    assert prog is not None
     cmd_q.put({"cmd": "cancel"})
 
     _events2, fin = _wait_for(evt_q, {"cancelled", "job_finished", "error"}, timeout=300)

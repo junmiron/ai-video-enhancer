@@ -263,6 +263,11 @@ class TrtRunner:
         if not self.in_names or not self.out_names:
             raise RuntimeError(f"Engine has no IO tensors: {list(self.io)}")
 
+    def unload(self) -> None:
+        """Release TensorRT engine/execution-context GPU resources so VRAM can be reused by later stages."""
+        self.engine = None
+        self.context = None
+
     def infer(self, x_nchw_f32: np.ndarray) -> np.ndarray:
         """Single-input/single-output convenience (float output as numpy)."""
         if len(self.in_names) != 1 or len(self.out_names) != 1:

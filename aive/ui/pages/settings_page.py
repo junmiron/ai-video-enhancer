@@ -322,8 +322,12 @@ class SettingsPage(QWidget):
         self.fi_model_combo.currentIndexChanged.connect(lambda: self._sync_quality())
         for w in (
             self.sr_combo, self.scale_combo, self.fps_combo, self.mult_combo,
-            self.quality_combo, self.depth_combo, self.depth_out_combo,
-            self.container_combo, self.codec_combo, self.order_combo,
+            # fi_model_combo must fire on_settings_changed too so a model pick
+            # (e.g. gmfss / m2m) persists immediately instead of being silently
+            # dropped when the user never touches another control.
+            self.fi_model_combo, self.quality_combo, self.depth_combo,
+            self.depth_out_combo, self.container_combo, self.codec_combo,
+            self.order_combo,
         ):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
         for w in (self.dedup_spin, self.crf_spin):
@@ -468,11 +472,13 @@ class SettingsPage(QWidget):
     def collect(self) -> dict:
         """Current control values as a dict of Settings fields."""
         is_fps = self.fi_mode_combo.currentData() == "fps"
-        fi_model = (
-            RIFE_QUALITY[self.quality_combo.currentText()]
-            if self.quality_combo.isEnabled()
-            else self.fi_model_combo.currentData()
-        )
+        # fi_model_combo holds the authoritative registry name (all FI models incl.
+        # rife variants, gmfss, m2m, amt). Only apply the RIFE lite/balanced/heavy
+        # refinement when a RIFE base model is actually selected — never remap a
+        # non-RIFE pick (gmfss / m2m) based on stale quality-combo state.
+        fi_model = self.fi_model_combo.currentData()
+        if fi_model in _RIFE_NAMES and self.quality_combo.isEnabled():
+            fi_model = RIFE_QUALITY[self.quality_combo.currentText()]
         return {
             "output_codec": self.codec_combo.currentData(),
             "crf": int(self.crf_spin.value()),

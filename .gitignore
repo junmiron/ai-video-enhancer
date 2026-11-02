@@ -28,3 +28,7 @@ assets/models/bundled/
 
 # staged FFmpeg binaries (build artifact; re-staged by packaging/build.ps1)
 packaging/ffmpeg-bin/
+
+# session scratchpad (temporary scripts/logs) and release zips (generated artifacts)
+scratchpad/
+ai-video-enhancer-release.zip

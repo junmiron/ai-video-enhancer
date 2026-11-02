@@ -76,7 +76,11 @@ def test_run_pipeline_sr_first_dim_flow(static_clip: str, tmp_path: Path, monkey
     monkeypatch.setattr(sr_stage, "SRRunner", lambda *a, **k: sr_runner)
     monkeypatch.setattr(fi_stage, "build_fi_runner", lambda name, weights, w, h: fi_runner)
     monkeypatch.setattr(dl, "download_model", lambda info: None)  # no real downloads
-    monkeypatch.setattr(reg, "get_model", lambda *a, **k: SimpleNamespace(name="stub"))
+    # Echo the requested name back so spec_for() sees a real SPECS entry.
+    def _fake_get(*a, task=None, **k):
+        return SimpleNamespace(name=(a[0] if a else "stub"), kind="frame")
+
+    monkeypatch.setattr(reg, "get_model", _fake_get)
 
     cfg = PipelineConfig(
         scene_split=False,            # deterministic single segment

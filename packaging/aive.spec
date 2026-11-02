@@ -28,23 +28,71 @@ Notes on collection strategy:
     which also pulls Pillow along via its hook.
 """
 import os
+import importlib.metadata as _imd
 
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, copy_metadata
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(SPEC)))  # noqa: F821 - SPEC injected by PyInstaller
 
 # --- PySide6 (no hook available -> collect the whole package) -----------------
 pyside_datas, pyside_binaries, pyside_hiddenimports = collect_all("PySide6")
 
+# Vendored SeedVR tree: top-level packages ``common``/``models``/``projects`` use
+# absolute imports resolved via ensure_vendor_on_path() at runtime. PyInstaller
+# cannot statically analyze them (they are not importable from the entry point),
+# so ship the whole vendor directory as data next to _seedvr.
+_VENDOR_SRC = os.path.join(REPO, "aive", "stages", "upscale", "_seedvr", "vendor")
+
+# Bundled libraries call importlib.metadata.version()/require_version() at runtime
+# (e.g. diffusers checks requests / peft / transformers). In a frozen build those
+# lookups raise PackageNotFoundError unless the *.dist-info dirs are shipped.
+# Bundle metadata for every installed distribution so no package check can fail.
+meta_datas = []
+for _dist in sorted(_imd.distributions(), key=lambda d: (d.metadata.get("Name") or "").lower()):
+    _name = (_dist.metadata.get("Name") or "").strip()
+    if not _name:
+        continue
+    try:
+        meta_datas += copy_metadata(_name)
+    except Exception:  # noqa: BLE001 - skip any malformed/edge-case dist-info
+        pass
+
 a = Analysis(
     [os.path.join(REPO, "run_gui.py")],
     pathex=[REPO],
     binaries=pyside_binaries,
-    datas=pyside_datas + [(os.path.join(REPO, "assets"), "assets")],
+    datas=pyside_datas + meta_datas + [
+        (os.path.join(REPO, "assets"), "assets"),
+        (_VENDOR_SRC, os.path.join("aive", "stages", "upscale", "_seedvr", "vendor")),
+    ],
     hiddenimports=[
+        "rotary_embedding_torch",   # vendored SeedVR: common/distributed/meta_init_utils
+        "einops",                  # projects/video_diffusion_sr/infer.py top-level import
+        "tqdm",                    # vendor progress bars (not imported app-side)
+        # diffusers is imported ONLY by the vendored SeedVR tree, which ships as
+        # data — PyInstaller never sees these imports. List every submodule the
+        # vendor code references; analysis follows each one's own static graph.
+        "diffusers",
+        "diffusers.models.attention_processor",
+        "diffusers.models.autoencoders.vae",
+        "diffusers.models.downsampling",
+        "diffusers.models.embeddings",
+        "diffusers.models.lora",
+        "diffusers.models.modeling_outputs",
+        "diffusers.models.normalization",
+        "diffusers.models.resnet",
+        "diffusers.models.unets.unet_2d_blocks",
+        "diffusers.models.upsampling",
+        "diffusers.utils",
+        "diffusers.utils.accelerate_utils",
         *pyside_hiddenimports,
         "torchgen",               # imported by torch at runtime
         "tools.make_sample_clip",  # in-process sample-clip generation (aive.ui.worker)
+        # NOTE: vendored SeedVR top-level modules (common/models/projects) are NOT
+        # listed as hiddenimports — they use absolute imports resolved dynamically via
+        # ensure_vendor_on_path(), and non-namespaced names could confuse analysis.
+        # The whole vendor tree is shipped as data above, which guarantees runtime
+        # availability through sys.path + FileFinder (verified works frozen).
     ],
     hookspath=[],
     hooksconfig={},

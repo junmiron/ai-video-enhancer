@@ -61,6 +61,24 @@
       "notes": "SPAN arch (2.2M params): 20 reparameterizable Conv3XC blocks + sigmoid-gated SPAB attention; trained with norm=False (no input normalization). Kernel fusion runs once after load. No size constraints."
     },
     {
+      "name": "seedvr_anime",
+      "task": "sr",
+      "version": "SeedVR2-3B",
+      "kind": "clip",
+      "files": [
+        {"url": "https://huggingface.co/ByteDance-Seed/SeedVR2-3B/resolve/main/seedvr2_ema_3b.pth", "sha256": "6bcc5ac59447e97b100477480aebb01be2ec724c8340bb83faae21f64848604b", "name": "seedvr2_ema_3b.pth"},
+        {"url": "https://huggingface.co/ByteDance-Seed/SeedVR2-3B/resolve/main/ema_vae.pth", "sha256": "c7df8a67e68b7f9aca3d5d2153d2ce8ab4373687741a0f9ce87cb356ace51cac", "name": "ema_vae.pth"},
+        {"url": "https://huggingface.co/ByteDance-Seed/SeedVR2-3B/resolve/main/pos_emb.pt", "sha256": "fa07a14844314772266b66c3b95deb0027696d8fe7065721263db5176f45d799", "name": "pos_emb.pt"},
+        {"url": "https://huggingface.co/ByteDance-Seed/SeedVR2-3B/resolve/main/neg_emb.pt", "sha256": "6a43e5800ef2354f1c156d27535834da055cbec8248298b8923492bba2076581", "name": "neg_emb.pt"}
+      ],
+      "min_vram_gb": 12,
+      "backends": {"cuda": true, "tensorrt": false},
+      "license": "Apache-2.0 (ByteDance SeedVR code + weights)",
+      "recommended_for": "experimental: highest-quality anime upscaling - one-step video diffusion restoration (slowest; x2-x4)",
+      "experimental": true,
+      "notes": "SeedVR2-3B (~3B NaDiT DiT + Video-VAE-v3, ICLR'26 arXiv 2506.05301): TEMPORAL clip-based SR - unlike the per-frame CNN models it processes whole scene segments (windowed internally with overlap blending), so it stays temporally consistent and restores detail rather than just sharpening. One-step inference (CFG 1.0, 1 step) following upstream defaults; wavelet color-fix keeps source colors/exposure. CUDA-only (diffusion ops are not TRT-exportable); ~14 GB of weights across 4 files (downloads resume if interrupted). If a window OOMs the segment is retried with half the window size. Cannot be used for depth post-upscale (per-frame path only)."
+    },
+    {
       "name": "cyte_v1",
       "task": "sr",
       "version": "V1 SuperUltraCompact",

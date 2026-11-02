@@ -259,6 +259,27 @@ class SRRunner:
         return np.nan_to_num(out).transpose(1, 2, 0)
 
 
+    def unload(self) -> None:   # noqa - cleanup must never fail a job.
+        """Move the TRT engine / PyTorch model off GPU; drop references so VRAM can be reused by later stages."""
+        trt = getattr(self, "_trt_runner", None)
+        if trt is not None and hasattr(trt, "unload"):
+            try:  # noqa - cleanup must never fail a job
+                trt.unload()
+            except Exception:
+                pass
+        setattr(self, "_trt_runner", None)
+
+        model = getattr(self, "_torch_model", None)
+        if model is not None and hasattr(model, "parameters"):
+            try:  # noqa - cleanup must never fail a job
+                dev = next(iter(model.parameters())).device   # may raise on empty module; guarded below?
+                if str(dev).startswith("cuda"):
+                    model.to("cpu")
+            except Exception:
+                pass
+        setattr(self, "_torch_model", None)
+
+
 def _cascade_passes(native_scale: int, target_scale: int) -> int | None:
     """Number of chained passes so that ``native_scale ** n == target_scale``.
 
@@ -431,6 +452,24 @@ class UpscaleStage:
                 up = cv2.resize(up, (out_w, out_h), interpolation=cv2.INTER_LANCZOS4)
             self.frames_processed += 1
             yield up
+
+
+    def unload(self) -> None:   # noqa - cleanup must never fail a job.
+        """Release every cached SR/clip runner's GPU tensors and clear the caches."""
+        for key in list(self._runners.keys()):
+            runn = self._runners.pop(key, None)
+            if runn is not None:
+                try:  # noqa - cleanup must never fail a job
+                    getattr(runn, "unload", lambda: None)()
+                except Exception:
+                    pass
+        for key in list(self._clip_runners.keys()):
+            runner = self._clip_runners.pop(key, None)
+            if runner is not None and hasattr(runner, "unload"):
+                try:  # noqa - cleanup must never fail a job
+                    runner.unload()
+                except Exception:
+                    pass
 
 
 def _fps_from_str(fps: str) -> float:

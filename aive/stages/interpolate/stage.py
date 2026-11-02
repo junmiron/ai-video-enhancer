@@ -95,6 +95,17 @@ class RIFERunner:
             dtype = torch.float32 if self.uhd else torch.float16
             self._torch_model = load_rife(self.variant, weights_path, device="cuda", dtype=dtype).eval()
 
+    def unload(self) -> None:  # noqa - cleanup must never fail a job.
+        """Move the model off GPU and drop references so VRAM can be reused by later stages."""
+        for name in ("_trt_runner", "_torch_model"):
+            obj = getattr(self, name)
+            if obj is not None:
+                try:  # noqa
+                    if hasattr(obj, "unload"):   # TrtRunner defines its own.
+                        obj.unload()
+                except Exception as exc2:       # noqa - cleanup must never fail a job
+                    log.warning("Unloading %s failed: %s", name, exc2)
+            setattr(self, name, None)
     # -- backend setup -------------------------------------------------------
 
     def _build_trt(self, weights_path: str | Path) -> None:
@@ -238,6 +249,17 @@ class InterpolateStage:
         self._runner_dims: tuple[int, int] | None = None  # (w, h) the runner was built for; None = injected externally
         self.model_calls = 0
         self.dedup_skips = 0
+
+    def unload(self) -> None:   # noqa - cleanup must never fail a job.
+        """Release the resident FI runner's GPU tensors so VRAM can be reused by later stages."""
+        runr = getattr(self, "_runner", None)
+        if runr is not None and hasattr(runr, "unload"):
+            try:  # noqa - cleanup must never fail a job
+                runr.unload()
+            except Exception:
+                pass
+        setattr(self, "_runner", None)
+        self._runner_dims = None
 
     # -- stage interface ------------------------------------------------------
 

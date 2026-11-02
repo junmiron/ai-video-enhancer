@@ -246,6 +246,9 @@ class Stage:
 
     name = "stage"
 
+    def unload(self) -> None:  # noqa - overridden by stages whose runners hold CUDA tensors.
+        """Release this stage's resident GPU models (called between stages and at job end)."""
+
     def process(self, frames: Iterator[np.ndarray], ctx: StageContext) -> Iterator[np.ndarray]:
         raise NotImplementedError
 
@@ -352,6 +355,15 @@ def _throttled_frames(frames: Iterator[np.ndarray], every: int, on_frame: Callab
         i += 1
 
 
+def _empty_cuda_cache() -> None:  # noqa - best-effort cleanup between pipeline stages and at job end.
+    try:
+        import torch as _torch   # app hard dependency; kept local for clarity
+        if _torch.cuda.is_available():
+            _torch.cuda.empty_cache()
+    except Exception:  # noqa - never fail a job over cache cleanup
+        pass
+
+
 def _counting_frames(
     frames: Iterator[np.ndarray], stage_name: str, expected_total: int, emit: Callable[[object], None]
 ) -> Iterator[np.ndarray]:
@@ -380,6 +392,18 @@ def _counting_frames(
                     eta_s=max(0.0, (total - i) / rate) if rate > 0 else 0.0,
                 )
             )
+
+
+
+
+def _release_stages(stages: list[Stage]) -> None:
+    """Release every stage's resident GPU models; cleanup must never fail a job."""
+    for st in reversed(stages):   # free last-loaded first; order is not critical
+        if hasattr(st, "unload"):
+            try:  # noqa - cleanup must never fail a job
+                st.unload()
+            except Exception as exc:   # noqa
+                log.warning("Unloading stage %s failed: %s", getattr(st, "name", st), exc)
 
 
 def run_pipeline(
@@ -459,6 +483,10 @@ def run_pipeline(
     frames_done_global = 0
 
     try:
+        # Last stage whose generator was fully consumed. Persists ACROSS segments so that
+        # at each segment boundary the previous segment's last-loaded GPU model is released
+        # before this one's first stage loads (prevents e.g. GMFSS + SeedVR co-residency).
+        finished: Stage | None = None
         for seg in segments:
             if store.is_done(seg.index):
                 continue
@@ -479,13 +507,31 @@ def run_pipeline(
                 control=control,
             )
             stream: Iterator[np.ndarray] = raw
+            fi_ratio_seg: tuple[int, int] | None = (num, den) if fi_cfg is not None else None
+            # Expected frames each stage yields for this segment (§3.1): fold every chain
+            # prefix through ``stage_frame_counts`` so progress bars are comparable across
+            # stages and orders; the last entry equals the segment's final output count.
+            per_stage_counts: list[int] = [
+                stage_frame_counts(stages[:i + 1], seg.frame_count, fi_ratio_seg)[-1]
+                for i in range(len(stages))
+            ]
             # Per-stage expected counts (design.md §3.1): with sr_first the upscale
             # stage sees source-res frame counts while interpolate/QA see the final count.
-            per_stage_counts = stage_frame_counts(
-                stages, seg.frame_count, (num, den) if fi_cfg is not None else None
-            )
-            for st_idx, st in enumerate(stages):
-                stream = _counting_frames(st.process(stream, ctx), st.name, per_stage_counts[st_idx], emit=_emit)
+            # Free each finished stage's resident GPU models before loading the next one,
+            # so consecutive pipeline stages (e.g. upscale then interpolate) never compete
+            # for VRAM — e.g. SeedVR DiT (~6 GiB + VAE) followed by GMFSS/RIFE, or vice versa.
+            # A single-stage chain keeps its runner resident across segments (``finished is st``
+            # skips the release), so e.g. SeedVR is not reloaded (~20 s) for every segment;
+            # only transitions between DIFFERENT pipeline stages and job end free them.
+            for idx, st in enumerate(stages):
+                if finished is not None and finished is not st:
+                    try:  # noqa - cleanup must never fail a job
+                        finished.unload()
+                    except Exception as exc:   # noqa
+                        log.warning("Unloading stage %s between stages failed: %s", getattr(finished, "name", finished), exc)
+                    _empty_cuda_cache()      # flush torch allocator cache so freed VRAM is reusable immediately
+                stream = list(_counting_frames(st.process(stream, ctx), st.name, per_stage_counts[idx], emit=_emit))
+                finished = st   # keep resident until the next stage transition or job end
 
             def _on_frame(i: int):
                 nonlocal frames_done_global
@@ -502,6 +548,12 @@ def run_pipeline(
             frames_done_global += seg_out_counts[seg.index]
             store.mark_done(seg.index)
             _emit(StageFinished(stage="process", elapsed_s=time.time() - t_seg))
+
+
+
+        _release_stages(stages)  # release every resident runner so VRAM is not held by this worker across jobs (e.g. SeedVR DiT ~6 GiB + VAE)
+
+        _empty_cuda_cache()
 
         # Final assembly: concat lossless chunks -> encode with chosen preset + audio.
         control.wait_if_paused()
@@ -523,9 +575,16 @@ def run_pipeline(
         _emit(StageFinished(stage="encode", elapsed_s=time.time() - t_final))
 
     except PipelineCancelled:
+        # Release any resident GPU models so VRAM isn't lingered into this worker
+        # process across jobs (e.g. a SeedVR DiT left on the GPU).
+        _release_stages(stages)
         log.warning("Pipeline cancelled by user.")
         raise
     except Exception as exc:
+        # Release any resident GPU models so VRAM isn't lingered into this worker
+        # process across jobs (e.g. a SeedVR DiT left on the GPU by a failed segment).
+        _release_stages(stages)
+        log.warning("Unloading stages after pipeline error: %s", exc)
         _emit(ErrorEvent(message=str(exc)))
         raise
 

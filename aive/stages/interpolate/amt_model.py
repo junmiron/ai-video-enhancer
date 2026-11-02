@@ -100,6 +100,16 @@ class AMTRunner:
             self.variant.upper(), width, height, self.pw, self.ph, self.scale_factor, dtype,
         )
 
+
+    def unload(self) -> None:  # noqa - cleanup must never fail a job.
+        """Move model off GPU; drop references so VRAM can be reused by later stages."""
+        try:
+            if getattr(self, "model", None) is not None and self.model.parameters():
+                dev = next(self.model.parameters()).device
+                if str(dev).startswith("cuda"):
+                    self.model.to("cpu")
+        except Exception:  # pragma: no cover - cleanup must never fail a job.
+            pass
     # -- helpers ---------------------------------------------------------------
 
     def _pad(self, frame_hwc_u8: np.ndarray) -> "np.ndarray":

@@ -67,6 +67,18 @@ class M2MRunner:
             width, height, self.pw, self.ph, dtype,
         )
 
+
+    def unload(self) -> None:  # noqa - cleanup must never fail a job.
+        """Move model off GPU; drop references so VRAM can be reused by later stages."""
+        try:
+            if getattr(self, "model", None) is not None and self.model.parameters():
+                dev = next(self.model.parameters()).device
+                if str(dev).startswith("cuda"):
+                    self.model.to("cpu")
+            for attr in ("_cache_key", "_state"):
+                setattr(self, attr, None)
+        except Exception:  # pragma: no cover - cleanup must never fail a job.
+            pass
     # -- helpers ---------------------------------------------------------------
 
     @staticmethod
