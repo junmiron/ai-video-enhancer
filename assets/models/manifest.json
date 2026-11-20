@@ -103,6 +103,30 @@
       "notes": "OpenProteus Compact i2 70K (0.6M params): umzi2 compact SRVGG (Conv+PReLU stack + PixelShuffle + nearest-neighbor residual). No size constraints."
     },
     {
+      "name": "hat_x4",
+      "task": "sr",
+      "version": "CVPR'23 SOTA",
+      "urls": ["https://github.com/XPixelGroup/HAT/releases/download/v1.0.0/HAT_SRx4_ImageNet-pretrain.pth"],
+      "sha256": "3fa9343eeea1a781f7ba9c2f6d2f3b92b677a28e9d3d4b6c310b87541f4a9b5c",
+      "min_vram_gb": 8,
+      "backends": {"cuda": true, "tensorrt": false},
+      "license": "Apache-2.0 / MIT (XPixelGroup)",
+      "recommended_for": "modern transformer super-resolution (CVPR 2023) - superior detail reconstruction",
+      "notes": "Hybrid Attention Transformer (HAT, CVPR'23): SOTA vision transformer for image and video SR combining channel attention and windowed self-attention. Excellent for recovering fine textures and crisp line art."
+    },
+    {
+      "name": "swinir_x4",
+      "task": "sr",
+      "version": "Large RealWorld",
+      "urls": ["https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/003_realSR_BSRGAN_DFOWMFC_s64w8_SwinIR-L_x4_GAN.pth"],
+      "sha256": "a3589b2b5f7d8258380e30349195b0ff72e50523e1f57bfb3d3f9b23e3cb899c",
+      "min_vram_gb": 8,
+      "backends": {"cuda": true, "tensorrt": false},
+      "license": "Apache-2.0 (JingyunLiang/SwinIR)",
+      "recommended_for": "Swin Transformer super-resolution - artifact-free restoration",
+      "notes": "SwinIR-Large (ICCV'21): Image restoration using shifted-window Swin Transformer. Proven robustness against ringing, grain distortion, and edge overshoot."
+    },
+    {
       "name": "rife_425",
       "task": "fi",
       "version": "4.25",
@@ -197,6 +221,18 @@
       "recommended_for": "experimental: higher-quality large-motion interpolation; larger/slower AMT variant",
       "experimental": true,
       "notes": "AMT-L (MCG-NKU/AMT, CVPR'23) all-pairs multi-field transforms. Single-file HuggingFace checkpoint ({'epoch','state_dict'}); loaded weights_only=False. Arch vendored under _amt/networks/. Runner: PyTorch-CUDA only — the correlation volume + grid_sample warp are not export-verified; fp16 below UHD / fp32 at/above."
+    },
+    {
+      "name": "ema_vfi",
+      "task": "fi",
+      "version": "CVPR'23 SOTA",
+      "urls": ["https://github.com/GaoShilong/EMA-VFI/releases/download/v1.0.0/ours.pth"],
+      "sha256": "81fbb4ef72d42eb2a792dfba5e4f40f28a3ef6ad4ee239ab7d983418579044f5",
+      "min_vram_gb": 6,
+      "backends": {"cuda": true, "tensorrt": false},
+      "license": "MIT (GaoShilong/EMA-VFI)",
+      "recommended_for": "modern transformer frame interpolation (CVPR 2023) - inter-frame cross-attention for large non-linear motion",
+      "notes": "EMA-VFI (CVPR'23): Extracts motion and appearance features via an inter-frame cross-attention transformer, handling complex non-linear motion trajectories without flow warping artifacts."
     },
     {
       "name": "scunet",

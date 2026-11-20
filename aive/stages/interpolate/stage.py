@@ -210,7 +210,11 @@ def build_fi_runner(model_name: str, weights_path, width: int, height: int):
         from .amt_model import AMTRunner
 
         return AMTRunner(weights_path, width, height, variant=model_name.removeprefix("amt_"))
-    known = ", ".join(sorted(RIFE_VARIANTS + ("gmfss", "m2m", "amt_s", "amt_l")))
+    if model_name == "ema_vfi":
+        from .ema_vfi_model import EMAVFIRunner
+
+        return EMAVFIRunner(weights_path, width, height)
+    known = ", ".join(sorted(RIFE_VARIANTS + ("gmfss", "m2m", "amt_s", "amt_l", "ema_vfi")))
     raise ValueError(
         f"Model '{model_name}' has no frame-interpolation adapter yet. "
         f"Available: {known}."

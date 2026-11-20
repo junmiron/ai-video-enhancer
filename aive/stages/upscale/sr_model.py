@@ -41,6 +41,8 @@ SR_MODELS = (
     "span_v2",
     "cyte_v1",
     "openproteus",
+    "hat_x4",
+    "swinir_x4",
 )
 
 
@@ -80,6 +82,14 @@ SPECS: dict[str, SRModelSpec] = {
     "openproteus": SRModelSpec(
         name="openproteus", scale=2, pad_mod=1, min_dim=0, bytes_per_pixel=1000.0
     ),
+    # Modern Hybrid Attention Transformer (HAT) — CVPR 2023 SOTA
+    "hat_x4": SRModelSpec(
+        name="hat_x4", scale=4, pad_mod=16, min_dim=32, bytes_per_pixel=2000.0
+    ),
+    # SwinIR — Image Restoration Using Swin Transformer
+    "swinir_x4": SRModelSpec(
+        name="swinir_x4", scale=4, pad_mod=8, min_dim=16, bytes_per_pixel=1800.0
+    ),
 }
 
 
@@ -115,6 +125,14 @@ def build_sr(name: str, device: str = "cuda", dtype=None):
             model = SRVGGNetCompact(num_in_ch=3, num_out_ch=3, num_feat=24, num_conv=8, upscale=2)
         else:
             model = SRVGGNetCompact(num_in_ch=3, num_out_ch=3, num_feat=64, num_conv=16, upscale=2)
+    elif name == "hat_x4":
+        from ._hat_arch import HAT
+
+        model = HAT(in_chans=3, num_feat=64, depths=(6, 6, 6, 6), num_heads=(6, 6, 6, 6), window_size=16, upscale=4)
+    elif name == "swinir_x4":
+        from ._swinir_arch import SwinIR
+
+        model = SwinIR(in_chans=3, num_feat=60, depths=(6, 6, 6, 6), num_heads=(6, 6, 6, 6), window_size=8, upscale=4)
     else:
         raise ValueError(f"Unknown SR model '{name}'. Known: {list(SPECS)}")
     if dtype is not None:

@@ -81,13 +81,25 @@ class PipelineConfig:
     )
     qa_ai_repairs: bool = True
 
-    # Depth map pass (M5) — independent output, runs after enhance completes
+    # Widescreen aspect-ratio expansion
+    widescreen_enabled: bool = False
+    widescreen_target_aspect: str = "16:9"  # 16:9 | 21:9 | custom
+    widescreen_mode: str = "anamorphic_smart"  # anamorphic_smart | ambient_fill | generative_outpaint
+    widescreen_center_safe: float = 0.60
+    widescreen_blur: int = 45
+
+    # Depth map pass (M5) & 2D-to-3D Stereoscopy — independent output, runs after enhance
     depth_enabled: bool = False
-    depth_model: str = "limbo_v2"  # registry name (task=depth)
+    depth_model: str = "depth_anything_3_small"  # registry name (task=depth): depth_anything_3_small | limbo_v2 | ...
     depth_output: str = "mp4_10bit"  # mp4_10bit | png16
     depth_quality: str = "high"  # per-frame models only: high | medium | low
     depth_window: int = 8  # streaming models: 4 | 8 | 16 | 32 (TAS default is 32)
     depth_post_upscale: bool = False  # advanced: run frames through the SR runner first
+    stereo_enabled: bool = False
+    stereo_format: str = "half_sbs"
+    stereo_separation: float = 0.02
+    stereo_convergence: float = 0.5
+    stereo_inpaint: str = "fast"
 
     @classmethod
     def from_settings(cls, s: Settings) -> "PipelineConfig":
@@ -121,12 +133,22 @@ class PipelineConfig:
             qa_sens_regression=s.qa_sens_regression,
             qa_manual_artifacts=list(s.qa_manual_artifacts),
             qa_ai_repairs=s.qa_ai_repairs,
+            widescreen_enabled=s.widescreen_enabled,
+            widescreen_target_aspect=s.widescreen_target_aspect,
+            widescreen_mode=s.widescreen_mode,
+            widescreen_center_safe=s.widescreen_center_safe,
+            widescreen_blur=s.widescreen_blur,
             depth_enabled=s.depth_enabled,
             depth_model=s.depth_model,
             depth_output=s.depth_output,
             depth_quality=s.depth_quality,
             depth_window=s.depth_window,
             depth_post_upscale=s.depth_post_upscale,
+            stereo_enabled=s.stereo_enabled,
+            stereo_format=s.stereo_format,
+            stereo_separation=s.stereo_separation,
+            stereo_convergence=s.stereo_convergence,
+            stereo_inpaint=s.stereo_inpaint,
         )
 
     def interpolate_config(self):
@@ -179,9 +201,23 @@ class PipelineConfig:
             enabled_artifacts=enabled,
         )
 
+    def widescreen_config(self):
+        """WidescreenConfig for this pipeline, or None when widescreen is disabled."""
+        if not self.widescreen_enabled:
+            return None
+        from ..stages.widescreen.stage import WidescreenConfig  # lazy: pulls cv2 deps
+
+        return WidescreenConfig(
+            enabled=True,
+            target_aspect=self.widescreen_target_aspect,
+            mode=self.widescreen_mode,
+            center_safe_ratio=self.widescreen_center_safe,
+            ambient_blur=self.widescreen_blur,
+        )
+
     def depth_config(self):
         """DepthPassConfig for this pipeline, or None when the depth pass is disabled."""
-        if not self.depth_enabled:
+        if not self.depth_enabled and not self.stereo_enabled:
             return None
         from ..stages.depth.depth_pass import DepthPassConfig  # lazy: pulls cv2 deps
 
@@ -194,6 +230,11 @@ class PipelineConfig:
             post_upscale=self.depth_post_upscale and self.sr_enabled,
             sr_model=sr_model,
             sr_scale=self.sr_scale if self.sr_enabled else None,
+            stereo_enabled=self.stereo_enabled,
+            stereo_format=self.stereo_format,
+            stereo_separation=self.stereo_separation,
+            stereo_convergence=self.stereo_convergence,
+            stereo_inpaint=self.stereo_inpaint,
         )
 
     # Fields that do NOT affect lossless segment-chunk content (final-encode / UX only).
@@ -203,6 +244,7 @@ class PipelineConfig:
         "output_codec", "crf", "container", "audio_passthrough", "keep_workspace",
         "depth_enabled", "depth_model", "depth_output", "depth_quality",
         "depth_window", "depth_post_upscale",
+        "stereo_enabled", "stereo_format", "stereo_separation", "stereo_convergence", "stereo_inpaint",
     })
 
     def content_fingerprint(self) -> str:
@@ -301,9 +343,16 @@ def build_stage_chain(cfg: PipelineConfig) -> list[Stage]:
     if cfg.stage_order not in ("fi_first", "sr_first"):
         raise ValueError(f"Unknown stage order: {cfg.stage_order!r} (expected 'fi_first' or 'sr_first')")
 
+    ws_cfg = cfg.widescreen_config()
     fi_cfg = cfg.interpolate_config()
     sr_cfg = cfg.upscale_config()
     qa_cfg = cfg.qa_config()
+
+    stages: list[Stage] = []
+    if ws_cfg is not None:
+        from ..stages.widescreen.stage import WidescreenStage  # lazy: pulls cv2 deps
+
+        stages.append(WidescreenStage(ws_cfg))
 
     def _fi():
         if fi_cfg is None:
@@ -320,7 +369,9 @@ def build_stage_chain(cfg: PipelineConfig) -> list[Stage]:
         return UpscaleStage(sr_cfg)
 
     first, second = (_fi(), _sr()) if cfg.stage_order == "fi_first" else (_sr(), _fi())
-    stages: list[Stage] = [st for st in (first, second) if st is not None]
+    for st in (first, second):
+        if st is not None:
+            stages.append(st)
     if qa_cfg is not None:
         from ..stages.qa.stage import QAStage  # lazy: pulls cv2 deps
 

@@ -102,3 +102,71 @@ class DepthWriter:
                 pass
             self._proc.wait()
             self._proc = None
+
+
+class Stereo3DWriter:
+    """Writes stereoscopic 3D RGB frames (Half-SBS, Full-SBS, Anaglyph, or OU) to MP4."""
+
+    def __init__(self, out_path: str | Path, width: int, height: int, fps: str, crf: int = 18):
+        self.out_path = Path(out_path)
+        self.width, self.height = width, height
+        self.fps = fps
+        self.out_path.parent.mkdir(parents=True, exist_ok=True)
+
+        cmd = [
+            find_ffmpeg(), "-v", "error", "-y",
+            "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{width}x{height}", "-r", fps, "-i", "pipe:0",
+            "-c:v", "libx265",
+            "-pix_fmt", "yuv420p10le",
+            "-crf", str(crf),
+            "-preset", "slow",
+            str(self.out_path),
+        ]
+        self._proc = popen_hidden(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        log.info("Stereo3D writer started: %dx%d @ %s -> %s", width, height, fps, self.out_path)
+
+    def write(self, frame_bgr: np.ndarray) -> None:
+        """Write one [H, W, 3] uint8 BGR stereoscopic frame."""
+        if frame_bgr.shape[:2] != (self.height, self.width):
+            raise ValueError(f"Frame dims {frame_bgr.shape} do not match writer ({self.height}, {self.width})")
+        try:
+            self._proc.stdin.write(frame_bgr.tobytes())
+        except BrokenPipeError:
+            err = self._read_err()
+            raise RuntimeError(f"Stereo3D writer pipe broken (ffmpeg died): {err[:2000]}") from None
+
+    def _read_err(self) -> str:
+        try:
+            return self._proc.stderr.read().decode("utf-8", "replace") if self._proc.stderr else ""
+        except Exception:
+            return ""
+
+    def close(self) -> None:
+        if self._proc is None:
+            return
+        try:
+            self._proc.stdin.close()
+        except (BrokenPipeError, OSError):
+            pass
+        err = self._read_err()
+        rc = self._proc.wait()
+        self._proc = None
+        if rc != 0:
+            raise RuntimeError(f"ffmpeg 3D encode failed (rc={rc}): {err[:3000]}")
+        log.info("Stereo3D writer closed: %s", self.out_path)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.close()
+        else:
+            try:
+                self._proc.stdin.close()
+            except (BrokenPipeError, OSError, AttributeError):
+                pass
+            if self._proc:
+                self._proc.wait()
+                self._proc = None
+

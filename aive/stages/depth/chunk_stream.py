@@ -105,3 +105,47 @@ def stream_depth_chunks(
             return
         window.extend(new_frames)
         del new_frames
+
+
+def stream_depth_chunks_with_frames(
+    frames: Iterable[np.ndarray],
+    infer_chunk: Callable[[list[np.ndarray]], np.ndarray],
+    chunk_size: int = 32,
+    overlap: int | None = None,
+) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+    """Yields (frame, depth_map) tuples for 2D to 3D stereoscopic rendering."""
+    if overlap is None:
+        overlap = chunk_size // 2
+    if chunk_size < 2 or not 0 < overlap <= chunk_size // 2:
+        raise ValueError("Require chunkSize >= 2 and 0 < overlap <= chunkSize // 2")
+
+    frames_iter = iter(frames)
+    window = list(islice(frames_iter, chunk_size))
+    previous: np.ndarray | None = None
+    while window:
+        depths = np.array(infer_chunk(window), dtype=np.float32, copy=True)
+        if depths.ndim != 3 or len(depths) != len(window):
+            raise ValueError("Chunk inference must return one [H,W] depth map per frame")
+        depths[~np.isfinite(depths) | (depths <= 0)] = 0
+        if previous is not None:
+            depths = align_depth_overlap(previous, depths)
+
+        if len(window) < chunk_size:
+            for f, d in zip(window, depths):
+                yield f, d
+            return
+
+        for f, d in zip(window[:-overlap], depths[:-overlap]):
+            yield f, d
+
+        previous = depths[-overlap:].copy()
+        del depths
+        window = window[-overlap:]
+        new_frames = list(islice(frames_iter, chunk_size - overlap))
+        if not new_frames:
+            for f, d in zip(window, previous):
+                yield f, d
+            return
+        window.extend(new_frames)
+        del new_frames
+

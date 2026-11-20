@@ -31,15 +31,23 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class DepthPassConfig:
-    """User-facing depth settings (M6 UI maps onto this)."""
+    """User-facing depth & 3D stereoscopic settings."""
 
-    model: str = "limbo_v2"  # registry name (task=depth)
+    model: str = "depth_anything_3_small"  # registry name (task=depth): depth_anything_3_small | limbo_v2 | ...
     output: str = "mp4_10bit"  # mp4_10bit | png16
     quality: str = "high"  # per-frame models only: high | medium | low
     window: int = 8  # streaming models: 4 | 8 | 16 | 32 (TAS default is 32)
     post_upscale: bool = False  # advanced: run frames through the SR runner first
     sr_model: str | None = None  # used with post_upscale; None -> pipeline's SR model
     sr_scale: int | None = None  # used with post_upscale; None -> model's native scale
+
+    # 2D to 3D Stereoscopic Conversion
+    stereo_enabled: bool = False
+    stereo_format: str = "half_sbs"  # half_sbs | full_sbs | anaglyph_red_cyan | half_ou | full_ou
+    stereo_separation: float = 0.02
+    stereo_convergence: float = 0.5
+    stereo_inpaint: str = "fast"
+    stereo_anaglyph_mode: str = "dubois"
 
 
 def depth_output_path(output_path: str | Path, fmt: str) -> Path:
@@ -52,6 +60,12 @@ def depth_output_path(output_path: str | Path, fmt: str) -> Path:
     if fmt == "png16":
         return out.with_name(out.stem + "_depth")
     return out.with_name(out.stem + "_depth.mp4")
+
+
+def stereo3d_output_path(output_path: str | Path) -> Path:
+    """Stereoscopic 3D output location next to the enhanced file (<stem>_3d.mp4)."""
+    out = Path(output_path)
+    return out.with_name(out.stem + "_3d.mp4")
 
 
 def _sr_frame_stream(
@@ -82,9 +96,10 @@ def run_depth_pass(
     orchestrator catches and degrades so the enhanced file is never lost.
     """
     from ..scenes import detect_scenes
-    from .chunk_stream import stream_depth_chunks
+    from .chunk_stream import stream_depth_chunks, stream_depth_chunks_with_frames
     from .stage import DEPTH_SPECS, disparity_stretch, get_depth_runner, spec_for_depth
-    from .writer import DepthWriter
+    from .stereo3d import Stereo3DConfig, render_stereo_frame
+    from .writer import DepthWriter, Stereo3DWriter
 
     source_path = str(source_path)
     depth_out_path = Path(depth_out_path)
@@ -145,6 +160,25 @@ def run_depth_pass(
     )
 
     writer = DepthWriter(depth_out_path, out_w, out_h, fps=info.fps, fmt=cfg.output)
+    stereo_writer = None
+    s3d_path = None
+    if cfg.stereo_enabled:
+        stereo_cfg = Stereo3DConfig(
+            enabled=True,
+            format=cfg.stereo_format,
+            separation=cfg.stereo_separation,
+            convergence=cfg.stereo_convergence,
+            inpaint_method=cfg.stereo_inpaint,
+            anaglyph_mode=cfg.stereo_anaglyph_mode,
+        )
+        s3d_out_w, s3d_out_h = out_w, out_h
+        if cfg.stereo_format == "full_sbs":
+            s3d_out_w = out_w * 2
+        elif cfg.stereo_format == "full_ou":
+            s3d_out_h = out_h * 2
+        s3d_path = stereo3d_output_path(depth_out_path)
+        stereo_writer = Stereo3DWriter(s3d_path, s3d_out_w, s3d_out_h, fps=info.fps)
+
     done = 0
     try:
         for start, end in segments:
@@ -161,13 +195,16 @@ def run_depth_pass(
 
             if spec.mode == "streaming":
                 infer_chunk = runner.infer_chunk  # type: ignore[attr-defined]
-                for d in stream_depth_chunks(frames, infer_chunk, cfg.window):
+                for f, d in stream_depth_chunks_with_frames(frames, infer_chunk, cfg.window):
                     gray = disparity_stretch(d)
                     if (gray.shape[0], gray.shape[1]) != (out_h, out_w):
                         import cv2
 
                         gray = cv2.resize(gray, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
                     writer.write(gray)
+                    if stereo_writer is not None:
+                        s3d_frame = render_stereo_frame(f, gray, stereo_cfg)
+                        stereo_writer.write(s3d_frame)
                     done += 1
                     _progress(done, total_frames, t0, emit)
                     if control is not None and control.cancelled:
@@ -176,6 +213,9 @@ def run_depth_pass(
                 for frame in frames:
                     gray = runner(frame)  # type: ignore[operator]
                     writer.write(gray)
+                    if stereo_writer is not None:
+                        s3d_frame = render_stereo_frame(frame, gray, stereo_cfg)
+                        stereo_writer.write(s3d_frame)
                     done += 1
                     _progress(done, total_frames, t0, emit)
                     if control is not None and control.cancelled:
@@ -185,6 +225,11 @@ def run_depth_pass(
             writer.close()
         except Exception as close_exc:  # pragma: no cover - ffmpeg died mid-write
             log.warning("Depth writer close failed: %s", close_exc)
+        if stereo_writer is not None:
+            try:
+                stereo_writer.close()
+            except Exception as close_exc:  # pragma: no cover - ffmpeg died mid-write
+                log.warning("Stereo3D writer close failed: %s", close_exc)
 
     elapsed = time.time() - t0
     result = {
@@ -196,6 +241,9 @@ def run_depth_pass(
         "height": out_h,
         "elapsed_s": round(elapsed, 1),
     }
+    if stereo_writer is not None and s3d_path is not None:
+        result["stereo_3d_path"] = str(s3d_path)
+        result["stereo_format"] = cfg.stereo_format
     log.info("Depth pass finished: %s (%.1fs, %.2f fps)", depth_out_path, elapsed, done / max(elapsed, 1e-6))
     _emit(_stage_finished(elapsed))
     return result
@@ -230,4 +278,4 @@ def _progress(done: int, total: int, t0: float, emit) -> None:
         emit(StageProgress(stage="depth", frames_done=done, frames_total=total, fps=rate, eta_s=eta))
 
 
-__all__ = ["DepthPassConfig", "depth_output_path", "run_depth_pass"]
+__all__ = ["DepthPassConfig", "depth_output_path", "stereo3d_output_path", "run_depth_pass"]

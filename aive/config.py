@@ -72,13 +72,25 @@ class Settings:
     qa_ai_repairs: bool = True  # AI-model repairs (SCUNet / deepDeband-f); CV fallback when off/unavailable
     qa_show_report: bool = True  # UI flag (M6): jump to the report view when a job finishes
 
-    # Depth map pass (M5) — independent output generated after enhance completes
+    # Widescreen aspect-ratio expansion
+    widescreen_enabled: bool = False
+    widescreen_target_aspect: str = "16:9"  # 16:9 | 21:9 | custom
+    widescreen_mode: str = "anamorphic_smart"  # anamorphic_smart | ambient_fill | generative_outpaint
+    widescreen_center_safe: float = 0.60
+    widescreen_blur: int = 45
+
+    # Depth map pass (M5) & 2D-to-3D Stereoscopy — independent output generated after enhance
     depth_enabled: bool = False
-    depth_model: str = "limbo_v2"  # registry name (task=depth)
+    depth_model: str = "depth_anything_3_small"  # registry name (task=depth): depth_anything_3_small | limbo_v2 | ...
     depth_output: str = "mp4_10bit"  # mp4_10bit | png16
     depth_quality: str = "high"  # per-frame models only: high | medium | low
     depth_window: int = 8  # streaming models: 4 | 8 | 16 | 32 (TAS default is 32)
     depth_post_upscale: bool = False  # advanced: run frames through the SR runner first
+    stereo_enabled: bool = False
+    stereo_format: str = "half_sbs"  # half_sbs | full_sbs | anaglyph_red_cyan | half_ou | full_ou
+    stereo_separation: float = 0.02
+    stereo_convergence: float = 0.5
+    stereo_inpaint: str = "fast"
 
     log_level: str = "INFO"
 
@@ -88,19 +100,54 @@ DEFAULTS: dict = asdict(Settings())
 
 def data_dir() -> Path:
     p = _appdata_dir()
-    p.mkdir(parents=True, exist_ok=True)
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+        # Test writability
+        test_dir = p / ".write_test"
+        test_dir.mkdir(parents=True, exist_ok=True)
+        test_dir.rmdir()
+    except (PermissionError, OSError):
+        import tempfile
+
+        p = Path(tempfile.gettempdir()) / APP_NAME
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+        except (PermissionError, OSError):
+            pass
     return p
 
 
 def model_cache_dir() -> Path:
     p = _localappdata_dir() / "models"
-    p.mkdir(parents=True, exist_ok=True)
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+        test_dir = p / ".write_test"
+        test_dir.mkdir(parents=True, exist_ok=True)
+        test_dir.rmdir()
+    except (PermissionError, OSError):
+        p = data_dir() / "models"
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+        except (PermissionError, OSError):
+            pass
     return p
 
 
 def workspaces_dir() -> Path:
     p = data_dir() / "workspaces"
-    p.mkdir(parents=True, exist_ok=True)
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+        test_dir = p / ".write_test"
+        test_dir.mkdir(parents=True, exist_ok=True)
+        test_dir.rmdir()
+    except (PermissionError, OSError):
+        import tempfile
+
+        p = Path(tempfile.gettempdir()) / APP_NAME / "workspaces"
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+        except (PermissionError, OSError):
+            pass
     return p
 
 

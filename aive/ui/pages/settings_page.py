@@ -223,8 +223,32 @@ class SettingsPage(QWidget):
         gl.addLayout(r4)
         lay.addWidget(g)
 
-        # -- Depth map ----------------------------------------------------------
-        g, gl = _group("Depth map (optional)")
+        # -- Widescreen expansion ---------------------------------------------
+        g, gl = _group("Widescreen expansion (4:3 to 16:9 / 21:9)")
+        self.ws_cb = QCheckBox("Enable widescreen conversion")
+        ws_r1 = QHBoxLayout()
+        ws_r1.addWidget(self.ws_cb)
+        ws_r1.addStretch(1)
+        gl.addLayout(ws_r1)
+
+        ws_r2 = QHBoxLayout()
+        ws_r2.addWidget(QLabel("Target aspect:"))
+        self.ws_aspect_combo = QComboBox()
+        self.ws_aspect_combo.addItem("16:9 (Standard Widescreen)", "16:9")
+        self.ws_aspect_combo.addItem("21:9 (Ultrawide)", "21:9")
+        ws_r2.addWidget(self.ws_aspect_combo)
+
+        ws_r2.addWidget(QLabel("Mode:"))
+        self.ws_mode_combo = QComboBox()
+        self.ws_mode_combo.addItem("Smart Anamorphic (1:1 center + lateral warp)", "anamorphic_smart")
+        self.ws_mode_combo.addItem("Ambient Outfill (edge-matched blur wings)", "ambient_fill")
+        self.ws_mode_combo.addItem("Generative Outpainting", "generative_outpaint")
+        ws_r2.addWidget(self.ws_mode_combo, 1)
+        gl.addLayout(ws_r2)
+        lay.addWidget(g)
+
+        # -- Depth map & 2D-to-3D Stereoscopy -----------------------------------
+        g, gl = _group("Depth map & 2D-to-3D Stereoscopy")
         self.depth_cb = QCheckBox("Generate depth map alongside the enhanced video")
         drow = QHBoxLayout()
         drow.addWidget(self.depth_cb)
@@ -240,6 +264,37 @@ class SettingsPage(QWidget):
         self.depth_out_combo.addItem("PNG sequence (16-bit)", "png16")
         drow2.addWidget(self.depth_out_combo)
         gl.addLayout(drow2)
+
+        self.stereo_cb = QCheckBox("Convert 2D to 3D stereoscopic video (Depth Anything V3)")
+        srow = QHBoxLayout()
+        srow.addWidget(self.stereo_cb)
+        srow.addStretch(1)
+        gl.addLayout(srow)
+
+        srow2 = QHBoxLayout()
+        srow2.addWidget(QLabel("3D Format:"))
+        self.stereo_format_combo = QComboBox()
+        self.stereo_format_combo.addItem("Half Side-by-Side (3D TV / VR)", "half_sbs")
+        self.stereo_format_combo.addItem("Full Side-by-Side (2W x H)", "full_sbs")
+        self.stereo_format_combo.addItem("Red-Cyan Anaglyph (Universal)", "anaglyph_red_cyan")
+        self.stereo_format_combo.addItem("Half Over-Under (Top-Bottom)", "half_ou")
+        self.stereo_format_combo.addItem("Full Over-Under (W x 2H)", "full_ou")
+        srow2.addWidget(self.stereo_format_combo)
+
+        srow2.addWidget(QLabel("Separation:"))
+        self.stereo_sep_spin = QDoubleSpinBox()
+        self.stereo_sep_spin.setRange(0.005, 0.10)
+        self.stereo_sep_spin.setSingleStep(0.005)
+        self.stereo_sep_spin.setValue(0.02)
+        srow2.addWidget(self.stereo_sep_spin)
+
+        srow2.addWidget(QLabel("Convergence:"))
+        self.stereo_conv_spin = QDoubleSpinBox()
+        self.stereo_conv_spin.setRange(0.0, 1.0)
+        self.stereo_conv_spin.setSingleStep(0.05)
+        self.stereo_conv_spin.setValue(0.50)
+        srow2.addWidget(self.stereo_conv_spin)
+        gl.addLayout(srow2)
         lay.addWidget(g)
 
         # -- Output ---------------------------------------------------------------
@@ -328,13 +383,14 @@ class SettingsPage(QWidget):
             self.fi_model_combo, self.quality_combo, self.depth_combo,
             self.depth_out_combo, self.container_combo, self.codec_combo,
             self.order_combo,
+            self.ws_aspect_combo, self.ws_mode_combo, self.stereo_format_combo,
         ):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
-        for w in (self.dedup_spin, self.crf_spin):
+        for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin):
             w.valueChanged.connect(self._on_change)
         for w in (
             self.sr_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
-            self.depth_cb, self.audio_cb, self.scene_cb, self.keep_cb,
+            self.ws_cb, self.depth_cb, self.stereo_cb, self.audio_cb, self.scene_cb, self.keep_cb,
         ):
             w.toggled.connect(self._on_change)
         for rb in (self.mode_auto, self.mode_detect, self.mode_manual):
@@ -455,6 +511,15 @@ class SettingsPage(QWidget):
                 if self.depth_out_combo.itemData(i) == s.depth_output:
                     self.depth_out_combo.setCurrentIndex(i)
 
+            self.ws_cb.setChecked(bool(getattr(s, "widescreen_enabled", False)))
+            self._set_combo_by_data(self.ws_aspect_combo, getattr(s, "widescreen_target_aspect", "16:9"))
+            self._set_combo_by_data(self.ws_mode_combo, getattr(s, "widescreen_mode", "anamorphic_smart"))
+
+            self.stereo_cb.setChecked(bool(getattr(s, "stereo_enabled", False)))
+            self._set_combo_by_data(self.stereo_format_combo, getattr(s, "stereo_format", "half_sbs"))
+            self.stereo_sep_spin.setValue(float(getattr(s, "stereo_separation", 0.02)))
+            self.stereo_conv_spin.setValue(float(getattr(s, "stereo_convergence", 0.50)))
+
             self.container_combo.setCurrentIndex(0 if s.container == "mp4" else 1)
             self._set_combo_by_data(self.codec_combo, s.output_codec)
             self.crf_spin.setValue(int(s.crf))
@@ -508,6 +573,13 @@ class SettingsPage(QWidget):
             "depth_enabled": bool(self.depth_cb.isChecked()),
             "depth_model": self.depth_combo.currentData(),
             "depth_output": self.depth_out_combo.currentData(),
+            "widescreen_enabled": bool(self.ws_cb.isChecked()),
+            "widescreen_target_aspect": self.ws_aspect_combo.currentData(),
+            "widescreen_mode": self.ws_mode_combo.currentData(),
+            "stereo_enabled": bool(self.stereo_cb.isChecked()),
+            "stereo_format": self.stereo_format_combo.currentData(),
+            "stereo_separation": float(self.stereo_sep_spin.value()),
+            "stereo_convergence": float(self.stereo_conv_spin.value()),
         }
 
     # -- source info / estimate ------------------------------------------------------
