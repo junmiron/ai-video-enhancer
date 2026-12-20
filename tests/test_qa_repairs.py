@@ -16,6 +16,18 @@ from aive.stages.qa.proxy import to_proxy
 from aive.stages.qa.repairs import repair, RepairContext
 
 
+@pytest.fixture(autouse=True)
+def _no_ai_repair_models(monkeypatch):
+    """Keep these unit tests hermetic: repair() must never probe CUDA, download
+    SCUNet/RIFE weights, or build TRT engines just because this machine has a
+    GPU and a warm model cache. AI-repair wiring is covered in
+    test_qa_ai_repairs.py with stub runners."""
+    from aive.stages.qa.repairs import ai as ai_mod
+
+    monkeypatch.setattr(ai_mod, "get_restore_runner", lambda *a, **k: None)
+    monkeypatch.setattr(ai_mod, "get_rife_repair_runner", lambda *a, **k: None)
+
+
 def _win_u8(frames, center_idx=3, **kw):
     pw, ph = frames[0].shape[1], frames[0].shape[0]
     prox = [to_proxy(f, pw, ph) for f in frames]

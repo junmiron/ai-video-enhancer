@@ -142,14 +142,18 @@ class EMAVFIRunner:
         weights_p = Path(weights_path)
         if weights_p.exists() and weights_p.is_file():
             try:
-                state = torch.load(str(weights_p), map_location=device, weights_only=True)
+                if weights_p.suffix.lower() == ".safetensors":
+                    from safetensors.torch import load_file
+                    state = load_file(str(weights_p), device=str(device))
+                else:
+                    state = torch.load(str(weights_p), map_location=device, weights_only=True)
                 if isinstance(state, dict):
                     if "state_dict" in state:
                         state = state["state_dict"]
                     self.model.load_state_dict(state, strict=False)
                     log.info("Loaded EMA-VFI checkpoint from %s", weights_p.name)
             except Exception as exc:
-                log.warning("Could not load EMA-VFI state_dict (%s); using initialized model.", exc)
+                log.warning("Could not load EMA-VFI weights (%s); using initialized model.", exc)
         self.model.eval()
 
     def unload(self) -> None:

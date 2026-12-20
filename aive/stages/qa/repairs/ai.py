@@ -357,6 +357,26 @@ class RestoreRunner:
             out = acc[0] / wsum[None]
         return np.nan_to_num(out).transpose(1, 2, 0)
 
+    def unload(self) -> None:  # noqa - cleanup must never fail a job.
+        """Release the TRT engine / PyTorch model held by this runner."""
+        trt = getattr(self, "_trt_runner", None)
+        if trt is not None and hasattr(trt, "unload"):
+            try:
+                trt.unload()
+            except Exception:
+                pass
+        setattr(self, "_trt_runner", None)
+
+        model = getattr(self, "_torch_model", None)
+        if model is not None and hasattr(model, "parameters"):
+            try:
+                dev = next(iter(model.parameters())).device
+                if str(dev).startswith("cuda"):
+                    model.to("cpu")
+            except Exception:
+                pass
+        setattr(self, "_torch_model", None)
+
 
 # -- process-level runner cache --------------------------------------------------
 
@@ -398,11 +418,55 @@ def get_restore_runner(model_name: str, width: int, height: int) -> RestoreRunne
     return runner
 
 
-def clear_restore_runner_cache() -> None:
-    """Drop cached runners (tests / VRAM reclamation)."""
+_rife_cache: dict[tuple[int, int], object | None] = {}
+
+
+def get_rife_repair_runner(width: int, height: int):
+    """Get (building on first use) a RIFE runner for optical-flow-guided repairs."""
+    key = (width, height)
+    if key in _rife_cache:
+        return _rife_cache[key]
+
     import torch
 
-    _runner_cache.clear()
+    if not torch.cuda.is_available():
+        _rife_cache[key] = None
+        return None
+
+    try:
+        from ....models.downloader import download_model
+        from ....models.registry import get_model
+        from ...interpolate.stage import RIFERunner
+
+        info = get_model("rife_425", task="fi")
+        weights = download_model(info)
+        runner = RIFERunner(weights, width, height, use_trt=True, variant="rife_425")
+        _rife_cache[key] = runner
+        return runner
+    except Exception as exc:
+        log.warning("RIFE repair runner unavailable (%s); using CV fallback.", exc)
+        _rife_cache[key] = None
+        return None
+
+
+def clear_restore_runner_cache() -> None:
+    """Unload every cached repair runner and drop the caches (stage unload / tests).
+
+    Runners live in module-level dicts so a model loads once per size; without
+    this the QA stage's SCUNet / deepDeband / RIFE models stay resident in the
+    worker process after the job ends and co-reside with later stages.
+    """
+    import torch
+
+    for cache in (_runner_cache, _rife_cache):
+        for key in list(cache.keys()):
+            runner = cache.pop(key, None)
+            if runner is None:
+                continue
+            try:  # noqa - cleanup must never fail a job
+                getattr(runner, "unload", lambda: None)()
+            except Exception:
+                pass
     try:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
@@ -418,6 +482,7 @@ __all__ = [
     "build_restore",
     "clear_restore_runner_cache",
     "get_restore_runner",
+    "get_rife_repair_runner",
     "load_restore",
     "load_restore_state_dict",
     "spec_for_restore",

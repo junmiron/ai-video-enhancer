@@ -44,10 +44,11 @@ class Settings:
     fi_multiplier: int | None = None  # e.g. 2, 3, 4 — used when target fps is unset
     fi_dedup_threshold: float = 0.0  # mean abs diff in [0,1]; 0 disables de-duplication
 
-    # Super-resolution (M3)
+    # Super-resolution (M3 & Multi-pass)
     sr_enabled: bool = False
     sr_model: str = "shufflecugan_x2"  # registry name (task=sr)
     sr_scale: int | None = None  # target output scale; None -> model's native scale
+    sr_passes: list = field(default_factory=list)  # list of {"model": str, "scale": int} for staged multi-pass SR
 
     # Artifact QA / restore (M4) — design.md §4.4 user controls
     qa_enabled: bool = True
@@ -79,6 +80,12 @@ class Settings:
     widescreen_center_safe: float = 0.60
     widescreen_blur: int = 45
 
+    # Face restoration (codeformer | gfp_transformer — see aive/stages/face/models.py)
+    face_enabled: bool = False
+    face_model: str = "codeformer"
+    face_fidelity: float = 0.90  # restoration strength: 1.0 = full model output, lower blends toward the input
+    face_detection_threshold: float = 0.50
+
     # Depth map pass (M5) & 2D-to-3D Stereoscopy — independent output generated after enhance
     depth_enabled: bool = False
     depth_model: str = "depth_anything_3_small"  # registry name (task=depth): depth_anything_3_small | limbo_v2 | ...
@@ -91,6 +98,10 @@ class Settings:
     stereo_separation: float = 0.02
     stereo_convergence: float = 0.5
     stereo_inpaint: str = "fast"
+
+    # Hardware acceleration / inference backend preference:
+    # "auto" (TensorRT > CUDA), "tensorrt", "cuda", "onnx", "vulkan"
+    inference_backend: str = "auto"
 
     log_level: str = "INFO"
 

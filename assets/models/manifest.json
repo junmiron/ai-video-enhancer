@@ -4,10 +4,17 @@
       "name": "shufflecugan_x2",
       "task": "sr",
       "version": "9.584.969",
-      "urls": ["https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/sudo_shuffle_cugan_9.584.969.pth"],
+      "urls": [
+        "https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/sudo_shuffle_cugan_9.584.969.pth"
+      ],
       "sha256": "88a6d89f04eaf27a9f7b60937857768a6bc04fb360670bd9951ef533acab0616",
       "min_vram_gb": 2,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": true
+      },
       "license": "arch MIT (bilibili); weights personal use (TAS mirror)",
       "recommended_for": "anime upscaling default",
       "notes": "ShuffleCUGAN x2 (UpCunet2x_fast: internal PixelUnshuffle 3ch->12ch). Tiny (1.4M params), fast, anime-tuned. Input dims must be multiples of 4 and >= 40; the stage pads automatically. Same file TAS's registry points at."
@@ -16,10 +23,17 @@
       "name": "realesrgan_x4plus",
       "task": "sr",
       "version": "v0.1.0",
-      "urls": ["https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth"],
+      "urls": [
+        "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth"
+      ],
       "sha256": "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1",
       "min_vram_gb": 4,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": true
+      },
       "license": "code BSD-3; weights non-commercial",
       "recommended_for": "live action / general (Live Action preset default)",
       "notes": "Battle-tested x4 SR + denoise. Weights are NC-licensed: OK for personal use per project decision D3."
@@ -28,10 +42,17 @@
       "name": "fallin_soft",
       "task": "sr",
       "version": "V1 (TAS mirror)",
-      "urls": ["https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/Fallin_soft.pth"],
+      "urls": [
+        "https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/Fallin_soft.pth"
+      ],
       "sha256": "910aa56a9a1187df97c3284177da1bc66836679350b2613191340734937e9960",
       "min_vram_gb": 2,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": true
+      },
       "license": "arch MIT (bilibili Real-CUGAN family); weights personal use (TAS mirror)",
       "recommended_for": "anime x2 - softer detail retention",
       "notes": "Fallin soft: same UpCunet2x_fast arch as ShuffleCUGAN (1.4M params), different weights; input dims must be multiples of 4 and >= 40, the stage pads automatically. Same file TAS's registry points at."
@@ -40,10 +61,17 @@
       "name": "fallin_strong",
       "task": "sr",
       "version": "V1 (TAS mirror)",
-      "urls": ["https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/Fallin_strong.pth"],
+      "urls": [
+        "https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/Fallin_strong.pth"
+      ],
       "sha256": "14b8415199aa66a6507725408a66758ba2bff9286736f19f7f07524efd821a56",
       "min_vram_gb": 2,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": true
+      },
       "license": "arch MIT (bilibili Real-CUGAN family); weights personal use (TAS mirror)",
       "recommended_for": "anime x2 - stronger detail/sharpness",
       "notes": "Fallin strong: same UpCunet2x_fast arch as ShuffleCUGAN (1.4M params), different weights; input dims must be multiples of 4 and >= 40, the stage pads automatically. Same file TAS's registry points at."
@@ -52,10 +80,17 @@
       "name": "span_v2",
       "task": "sr",
       "version": "Modern Spanimation V2 (TAS mirror)",
-      "urls": ["https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/2x_ModernSpanimationV2.pth"],
+      "urls": [
+        "https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/2x_ModernSpanimationV2.pth"
+      ],
       "sha256": "a13ae9fd8a72d0d320759472e4097eb58483c2ecc6232dec35b971e97275554c",
       "min_vram_gb": 4,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": true
+      },
       "license": "arch Apache-2.0 (umzi2/traiNNer-redux; Conv3XC from TArdelean/DynamicConvolution MIT); weights personal use (TAS mirror)",
       "recommended_for": "anime x2 - SPAN family, higher quality than CUGAN-class models",
       "notes": "SPAN arch (2.2M params): 20 reparameterizable Conv3XC blocks + sigmoid-gated SPAB attention; trained with norm=False (no input normalization). Kernel fusion runs once after load. No size constraints."
@@ -66,13 +101,34 @@
       "version": "SeedVR2-3B",
       "kind": "clip",
       "files": [
-        {"url": "https://huggingface.co/ByteDance-Seed/SeedVR2-3B/resolve/main/seedvr2_ema_3b.pth", "sha256": "6bcc5ac59447e97b100477480aebb01be2ec724c8340bb83faae21f64848604b", "name": "seedvr2_ema_3b.pth"},
-        {"url": "https://huggingface.co/ByteDance-Seed/SeedVR2-3B/resolve/main/ema_vae.pth", "sha256": "c7df8a67e68b7f9aca3d5d2153d2ce8ab4373687741a0f9ce87cb356ace51cac", "name": "ema_vae.pth"},
-        {"url": "https://huggingface.co/ByteDance-Seed/SeedVR2-3B/resolve/main/pos_emb.pt", "sha256": "fa07a14844314772266b66c3b95deb0027696d8fe7065721263db5176f45d799", "name": "pos_emb.pt"},
-        {"url": "https://huggingface.co/ByteDance-Seed/SeedVR2-3B/resolve/main/neg_emb.pt", "sha256": "6a43e5800ef2354f1c156d27535834da055cbec8248298b8923492bba2076581", "name": "neg_emb.pt"}
+        {
+          "url": "https://huggingface.co/ByteDance-Seed/SeedVR2-3B/resolve/main/seedvr2_ema_3b.pth",
+          "sha256": "6bcc5ac59447e97b100477480aebb01be2ec724c8340bb83faae21f64848604b",
+          "name": "seedvr2_ema_3b.pth"
+        },
+        {
+          "url": "https://huggingface.co/ByteDance-Seed/SeedVR2-3B/resolve/main/ema_vae.pth",
+          "sha256": "c7df8a67e68b7f9aca3d5d2153d2ce8ab4373687741a0f9ce87cb356ace51cac",
+          "name": "ema_vae.pth"
+        },
+        {
+          "url": "https://huggingface.co/ByteDance-Seed/SeedVR2-3B/resolve/main/pos_emb.pt",
+          "sha256": "fa07a14844314772266b66c3b95deb0027696d8fe7065721263db5176f45d799",
+          "name": "pos_emb.pt"
+        },
+        {
+          "url": "https://huggingface.co/ByteDance-Seed/SeedVR2-3B/resolve/main/neg_emb.pt",
+          "sha256": "6a43e5800ef2354f1c156d27535834da055cbec8248298b8923492bba2076581",
+          "name": "neg_emb.pt"
+        }
       ],
       "min_vram_gb": 12,
-      "backends": {"cuda": true, "tensorrt": false},
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false,
+        "vulkan": false
+      },
       "license": "Apache-2.0 (ByteDance SeedVR code + weights)",
       "recommended_for": "experimental: highest-quality anime upscaling - one-step video diffusion restoration (slowest; x2-x4)",
       "experimental": true,
@@ -82,10 +138,17 @@
       "name": "cyte_v1",
       "task": "sr",
       "version": "V1 SuperUltraCompact",
-      "urls": ["https://raw.githubusercontent.com/NevermindNilas/Ai-models/main/Cyte-V1-SuperUltraCompact/2x-Cyte-V1-SuperUltraCompact.pth"],
+      "urls": [
+        "https://raw.githubusercontent.com/NevermindNilas/Ai-models/main/Cyte-V1-SuperUltraCompact/2x-Cyte-V1-SuperUltraCompact.pth"
+      ],
       "sha256": "d4eea1e072f74f42e864d8a76e10a3df48b5f996f4f9db0a613799455a1d86f8",
       "min_vram_gb": 1,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": true
+      },
       "license": "arch Apache-2.0 (BasicSR family); weights CC BY-NC 4.0 (NevermindNilas/Ai-models) - NON-COMMERCIAL only ⚠️",
       "recommended_for": "anime x2 - ultra-light compact model, fastest of the lineup",
       "notes": "Cyte V1 SuperUltraCompact (0.05M params): umzi2 compact SRVGG (Conv+PReLU stack + PixelShuffle + nearest-neighbor residual). Weights are CC BY-NC 4.0: OK for personal use per project decision D3, must stay marked NC in the UI model list. Hosted on NevermindNilas/Ai-models (raw.githubusercontent), not TAS-Models-Host - same special-case host TAS's own downloader uses."
@@ -94,10 +157,17 @@
       "name": "openproteus",
       "task": "sr",
       "version": "Compact i2 70K (TAS mirror)",
-      "urls": ["https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/2x_OpenProteus_Compact_i2_70K.pth"],
+      "urls": [
+        "https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/2x_OpenProteus_Compact_i2_70K.pth"
+      ],
       "sha256": "a943566242a830ace576b768921a63ddde2baf826b90712e869d937603008708",
       "min_vram_gb": 2,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": true
+      },
       "license": "arch Apache-2.0 (umzi2/traiNNer-redux); weights personal use (TAS mirror)",
       "recommended_for": "anime x2 - compact model with a good speed/quality balance",
       "notes": "OpenProteus Compact i2 70K (0.6M params): umzi2 compact SRVGG (Conv+PReLU stack + PixelShuffle + nearest-neighbor residual). No size constraints."
@@ -106,10 +176,18 @@
       "name": "hat_x4",
       "task": "sr",
       "version": "CVPR'23 SOTA",
-      "urls": ["https://github.com/XPixelGroup/HAT/releases/download/v1.0.0/HAT_SRx4_ImageNet-pretrain.pth"],
-      "sha256": "3fa9343eeea1a781f7ba9c2f6d2f3b92b677a28e9d3d4b6c310b87541f4a9b5c",
+      "urls": [
+        "https://huggingface.co/Acly/hat/resolve/main/HAT_SRx4_ImageNet-pretrain.pth",
+        "https://github.com/XPixelGroup/HAT/releases/download/v1.0.0/HAT_SRx4_ImageNet-pretrain.pth"
+      ],
+      "sha256": "4ee053c42461187846dc0e93aa5abd34591c0725a8e044a59000e92ee215e833",
       "min_vram_gb": 8,
-      "backends": {"cuda": true, "tensorrt": false},
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": false
+      },
       "license": "Apache-2.0 / MIT (XPixelGroup)",
       "recommended_for": "modern transformer super-resolution (CVPR 2023) - superior detail reconstruction",
       "notes": "Hybrid Attention Transformer (HAT, CVPR'23): SOTA vision transformer for image and video SR combining channel attention and windowed self-attention. Excellent for recovering fine textures and crisp line art."
@@ -118,10 +196,17 @@
       "name": "swinir_x4",
       "task": "sr",
       "version": "Large RealWorld",
-      "urls": ["https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/003_realSR_BSRGAN_DFOWMFC_s64w8_SwinIR-L_x4_GAN.pth"],
-      "sha256": "a3589b2b5f7d8258380e30349195b0ff72e50523e1f57bfb3d3f9b23e3cb899c",
+      "urls": [
+        "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/003_realSR_BSRGAN_DFOWMFC_s64w8_SwinIR-L_x4_GAN.pth"
+      ],
+      "sha256": "99adfa91350a84c99e946c1eb3d8fce34bc28f57d807b09dc8fe40a316328c0a",
       "min_vram_gb": 8,
-      "backends": {"cuda": true, "tensorrt": false},
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": false
+      },
       "license": "Apache-2.0 (JingyunLiang/SwinIR)",
       "recommended_for": "Swin Transformer super-resolution - artifact-free restoration",
       "notes": "SwinIR-Large (ICCV'21): Image restoration using shifted-window Swin Transformer. Proven robustness against ringing, grain distortion, and edge overshoot."
@@ -130,10 +215,17 @@
       "name": "rife_425",
       "task": "fi",
       "version": "4.25",
-      "urls": ["https://drive.google.com/file/d/1ZKjcbmt1hypiFprJPIKW0Tt0lr_2i7bg/view?usp=share_link"],
+      "urls": [
+        "https://drive.google.com/file/d/1ZKjcbmt1hypiFprJPIKW0Tt0lr_2i7bg/view?usp=share_link"
+      ],
       "sha256": "e63d481b7ae5d4a4e6ad7ac5b410ff78f3bf7be3b51b2e38ca8152747abde5b4",
       "min_vram_gb": 4,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": true
+      },
       "license": "MIT",
       "recommended_for": "default frame interpolation (all content)",
       "extract_member": "train_log/flownet.pkl",
@@ -143,10 +235,17 @@
       "name": "rife_425_heavy",
       "task": "fi",
       "version": "4.25-heavy",
-      "urls": ["https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/rife425_heavy.pth"],
+      "urls": [
+        "https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/rife425_heavy.pth"
+      ],
       "sha256": "49f7c82d3866860683992042ba8eb559b9c01fbe2600b80a53c56de05bb13b6f",
       "min_vram_gb": 8,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": true
+      },
       "license": "MIT (Practical-RIFE); weights mirrored by TAS-Models-Host",
       "recommended_for": "highest-quality interpolation; ~2x the compute of default RIFE 4.25",
       "notes": "Channel-doubled IFNet variant of RIFE 4.25. No official 'heavy' release exists upstream, so this uses the TAS community mirror (same file TAS's own registry points at)."
@@ -155,10 +254,17 @@
       "name": "rife_425_lite",
       "task": "fi",
       "version": "4.25-lite",
-      "urls": ["https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/rife425_lite.pth"],
+      "urls": [
+        "https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/rife425_lite.pth"
+      ],
       "sha256": "8dcd01f0ad9c59c3155261c1eff894a494fec20b7a692a062072f1f49b002698",
       "min_vram_gb": 4,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": true
+      },
       "license": "MIT",
       "recommended_for": "fast interpolation; slightly lower quality than default RIFE 4.25",
       "notes": "Narrow final-block variant of RIFE 4.25 (block4 c=24). An official 4.25.lite exists on Practical-RIFE's Drive, but the TAS mirror is a single-file download."
@@ -167,10 +273,17 @@
       "name": "m2m",
       "task": "fi",
       "version": "v1 (CVPR'22)",
-      "urls": ["https://drive.google.com/file/d/1dO-ArTLJ4cMZuN6dttIFFMLtp4I2LnSG/view?usp=sharing"],
+      "urls": [
+        "https://drive.google.com/file/d/1dO-ArTLJ4cMZuN6dttIFFMLtp4I2LnSG/view?usp=sharing"
+      ],
       "sha256": "b7068d9c5905ca1fd45642dd7f749c3cfbd2476c4cae6d9ffc7f1e152f3cfe93",
       "min_vram_gb": 8,
-      "backends": {"cuda": true, "tensorrt": false},
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false,
+        "vulkan": false
+      },
       "license": "Adobe Research License (non-commercial research only; no redistribution) ⚠️",
       "recommended_for": "experimental: efficient at high multipliers (4x-8x) - motion estimated once per pair",
       "experimental": true,
@@ -180,10 +293,17 @@
       "name": "gmfss",
       "task": "fi",
       "version": "fortuna-union",
-      "urls": ["https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/gmfss-fortuna-union.zip"],
+      "urls": [
+        "https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/gmfss-fortuna-union.zip"
+      ],
       "sha256": "c7aa9bbdc105de641d4ac8793f299254fef048da4a3ef119118c931b204acfdd",
       "min_vram_gb": 8,
-      "backends": {"cuda": true, "tensorrt": false},
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false,
+        "vulkan": false
+      },
       "license": "code MIT (GMFSS_Fortuna, 98mxr); weights: no license file upstream ⚠️ (personal use only)",
       "recommended_for": "experimental: anime-oriented interpolation; TAS's best-maintained community variant",
       "experimental": true,
@@ -200,10 +320,17 @@
       "name": "amt_s",
       "task": "fi",
       "version": "v1 (CVPR'23)",
-      "urls": ["https://huggingface.co/lalala125/AMT/resolve/main/amt-s.pth"],
+      "urls": [
+        "https://huggingface.co/lalala125/AMT/resolve/main/amt-s.pth"
+      ],
       "sha256": "07e7e03405c213fe4405678db9b42d05671e48c56faf6a441b99bb0047d3cf77",
       "min_vram_gb": 4,
-      "backends": {"cuda": true, "tensorrt": false},
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false,
+        "vulkan": false
+      },
       "license": "code CC BY-NC 4.0 (MCG-NKU/AMT); weights CC BY-NC-SA 4.0 ⚠️",
       "recommended_for": "experimental: strong anime / large-motion interpolation; fast AMT variant (start here)",
       "experimental": true,
@@ -213,10 +340,17 @@
       "name": "amt_l",
       "task": "fi",
       "version": "v1 (CVPR'23)",
-      "urls": ["https://huggingface.co/lalala125/AMT/resolve/main/amt-l.pth"],
+      "urls": [
+        "https://huggingface.co/lalala125/AMT/resolve/main/amt-l.pth"
+      ],
       "sha256": "985a3569f6e9e27d1a45a96ed02518cff9cf5cbee49c88193a84afbd8cf264f3",
       "min_vram_gb": 8,
-      "backends": {"cuda": true, "tensorrt": false},
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false,
+        "vulkan": false
+      },
       "license": "code CC BY-NC 4.0 (MCG-NKU/AMT); weights CC BY-NC-SA 4.0 ⚠️",
       "recommended_for": "experimental: higher-quality large-motion interpolation; larger/slower AMT variant",
       "experimental": true,
@@ -226,22 +360,57 @@
       "name": "ema_vfi",
       "task": "fi",
       "version": "CVPR'23 SOTA",
-      "urls": ["https://github.com/GaoShilong/EMA-VFI/releases/download/v1.0.0/ours.pth"],
-      "sha256": "81fbb4ef72d42eb2a792dfba5e4f40f28a3ef6ad4ee239ab7d983418579044f5",
+      "urls": [
+        "https://huggingface.co/WAS/EMA-VFI/resolve/main/ours_t.safetensors",
+        "https://huggingface.co/WAS/EMA-VFI/resolve/main/ours.safetensors"
+      ],
+      "sha256": "473044050e891ab640bf32be5adcccc8e55ad02ce12fda68c1cf5cb2a9f5aa92",
       "min_vram_gb": 6,
-      "backends": {"cuda": true, "tensorrt": false},
-      "license": "MIT (GaoShilong/EMA-VFI)",
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false,
+        "vulkan": false
+      },
+      "license": "MIT / Apache-2.0 (MCG-NJU / WAS)",
       "recommended_for": "modern transformer frame interpolation (CVPR 2023) - inter-frame cross-attention for large non-linear motion",
       "notes": "EMA-VFI (CVPR'23): Extracts motion and appearance features via an inter-frame cross-attention transformer, handling complex non-linear motion trajectories without flow warping artifacts."
+    },
+    {
+      "name": "film",
+      "task": "fi",
+      "version": "ECCV'22 (Google Research)",
+      "urls": [
+        "https://huggingface.co/jkawamoto/frame-interpolation-pytorch/resolve/main/film_net_fp16.pt",
+        "https://huggingface.co/jkawamoto/frame-interpolation-pytorch/resolve/main/film_net_fp32.pt"
+      ],
+      "sha256": "bcf74d3a05dfc5c703d9f6f1b927d889610356dce98a85b9bf7d0a5eaa8f31f7",
+      "min_vram_gb": 4,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false,
+        "vulkan": false
+      },
+      "license": "Apache-2.0 (Google Research)",
+      "recommended_for": "large-motion frame interpolation (ECCV 2022) — cascaded feature pyramids for extreme displacement",
+      "notes": "FILM (Frame Interpolation for Large Motion, ECCV 2022, Google Research) — official checkpoint exported to TorchScript (dajes/frame-interpolation-pytorch). Runs on PyTorch CUDA in fp16 on GPU: measured peak 2.9 GiB @1080p, 5.1 GiB @1440p, 11.3 GiB @4K (~1.46 KB per padded pixel). Automatically tiles (64-px aligned, 64-px overlap, feathered blend) when free VRAM is short, with CUDA-OOM fallback to tiling — fits a 32 GB card with room to spare. Inputs are RGB [0,1] padded to multiples of 64; contract runner(img0, img1, t)."
     },
     {
       "name": "scunet",
       "task": "restore",
       "version": "color-real-psnr v1.0 (TAS mirror)",
-      "urls": ["https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/scunet_color_real_psnr.pth"],
+      "urls": [
+        "https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/scunet_color_real_psnr.pth"
+      ],
       "sha256": "fa78899ba2caec9d235a900e91d96c689da71c42029230c2028b00f09f809c2e",
       "min_vram_gb": 8,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": false
+      },
       "license": "arch Apache-2.0 (cszn/SCUNet); weights personal use (TAS mirror of KAIR v1.0)",
       "recommended_for": "AI flicker/noise repair in the artifact-QA stage",
       "notes": "Swin-Conv-UNet blind denoiser, color-real-psnr checkpoint (17.95M params; config=[4]*7 verified strict against this file — NOT the class default [2]*7). Input is internally padded to a multiple of 64; output is the full denoised image in [0,1] with no residual add. The QA flicker repair runs it per frame on flagged static regions as a stabilizing pass (deterministic denoise of near-constant inputs collapses temporal variance)."
@@ -250,10 +419,17 @@
       "name": "deepdeband_f",
       "task": "restore",
       "version": "f (TAS mirror)",
-      "urls": ["https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/deepdeband_f.pth"],
+      "urls": [
+        "https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/deepdeband_f.pth"
+      ],
       "sha256": "d08eb72299a688c81205b51e9ad54e8b55577e410bc6e14fd05f8267a116bfdf",
       "min_vram_gb": 8,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": false
+      },
       "license": "arch BSD-3 (pytorch-CycleGAN-and-pix2pix) + MIT (RaymondLZhou/deepDeband); weights personal use (TAS mirror)",
       "recommended_for": "AI banding repair in the artifact-QA stage",
       "notes": "pix2pix unet_256 generator (8 downsamplings, ngf=64, BatchNorm; 54.4M params). The checkpoint is a plain UnetGenerator256 state dict ('model.*' keys) — the loader remaps it onto the wrapper's .net attribute. Input dims must be multiples of 256 (the wrapper reflect-pads internally); [-1,1] range mapping lives inside the wrapper. Heavier per pixel than SR models at 4K: expect the tiled-inference path to engage when other processes hold VRAM."
@@ -262,10 +438,17 @@
       "name": "depth_anything_v2_small",
       "task": "depth",
       "version": "vits",
-      "urls": ["https://huggingface.co/depth-anything/Depth-Anything-V2-Small/resolve/main/depth_anything_v2_vits.pth"],
+      "urls": [
+        "https://huggingface.co/depth-anything/Depth-Anything-V2-Small/resolve/main/depth_anything_v2_vits.pth"
+      ],
       "sha256": "715fade13be8f229f8a70cc02066f656f2423a59effd0579197bbf57860e1378",
       "min_vram_gb": 4,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": false
+      },
       "license": "Apache-2.0 (Depth-Anything-V2)",
       "recommended_for": "general-purpose depth maps (per-frame; all content types)",
       "notes": "Official Depth-Anything V2 Small (vits, 239-key strict checkpoint). Per-frame inference: quality high = each axis rounded up to a multiple of 14 (aspect preserved), medium = 700x700, low = 518x518 (TAS calculateAspectRatio parity). Output is per-frame min-max stretched grayscale at source resolution. Fixed-shape fp16 TRT engine per process size; PyTorch-CUDA bf16-autocast fallback."
@@ -274,10 +457,17 @@
       "name": "limbo_v1",
       "task": "depth",
       "version": "V1",
-      "urls": ["https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/Limbo.safetensors"],
+      "urls": [
+        "https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/Limbo.safetensors"
+      ],
       "sha256": "be4a8f22a134c683cef71913fdf981293f2a5e0b6510463c3442da1d1e825b46",
       "min_vram_gb": 6,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": false
+      },
       "license": "weights CC BY-NC 4.0 + TAS commercial grant (NevermindNilas/Ai-models) - mark NC in UI ⚠️; personal use OK per project decision D3",
       "recommended_for": "anime depth maps — temporally consistent video streaming",
       "notes": "Limbo v1: anime finetune of DA3-small (25.9M params, runtime-format checkpoint with cam_enc/cam_dec extras the loader allows). Streaming multi-view inference over sliding windows (4/8/16/32 frames, 50% overlap + median-scale alignment) so depth stays temporally stable; input is fixed at 504x280 (widescreen) or 504x378 (squarer), picked by source aspect ratio. TRT engine uses the TAS-validated streaming export (FP16 with attention MatMuls + Resize/LayerNorm/Softmax/Exp kept FP32; dynamic view axis). Output: 1/depth disparity + per-frame 2/98-percentile stretch at source resolution."
@@ -286,10 +476,17 @@
       "name": "limbo_v2",
       "task": "depth",
       "version": "V2",
-      "urls": ["https://raw.githubusercontent.com/NevermindNilas/Ai-models/main/Limbo-V2/Limbo.safetensors"],
+      "urls": [
+        "https://raw.githubusercontent.com/NevermindNilas/Ai-models/main/Limbo-V2/Limbo.safetensors"
+      ],
       "sha256": "29ba612baade44c064cc3db51925bfef73818693f762d4ea8cc414ab5da3717d",
       "min_vram_gb": 6,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": false
+      },
       "license": "weights CC BY-NC 4.0 + TAS commercial grant (NevermindNilas/Ai-models) - mark NC in UI ⚠️; personal use OK per project decision D3",
       "recommended_for": "anime depth maps — default (newer finetune, recommended)",
       "notes": "Limbo v2: anime finetune of DA3-small, same streaming architecture as limbo_v1 (windowed multi-view + overlap alignment; fixed 504x280 / 504x378 inputs by aspect). Hosted on NevermindNilas/Ai-models (raw.githubusercontent), not TAS-Models-Host — the file is named Limbo.safetensors upstream but lives in its own per-version cache dir, so there is no collision with v1. Default depth model for the Anime preset."
@@ -298,10 +495,17 @@
       "name": "depth_anything_3_small",
       "task": "depth",
       "version": "vits",
-      "urls": ["https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/depth_anything_v3_vits.safetensors"],
+      "urls": [
+        "https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/depth_anything_v3_vits.safetensors"
+      ],
       "sha256": "364492e38a3a06d221ac75da7f6621ada3f2361cd24fde11ba79091e9f40efcf",
       "min_vram_gb": 6,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": false
+      },
       "license": "Apache-2.0 (Depth-Anything-3)",
       "recommended_for": "experimental: temporally consistent video depth (general content)",
       "experimental": true,
@@ -311,14 +515,138 @@
       "name": "depth_anything_3_base",
       "task": "depth",
       "version": "vitb",
-      "urls": ["https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/depth_anything_v3_vitb.safetensors"],
+      "urls": [
+        "https://github.com/NevermindNilas/TAS-Models-Host/releases/download/main/depth_anything_v3_vitb.safetensors"
+      ],
       "sha256": "e01067dc1659613083d9145a9a2547ccdbe6ccbbf83c4fe7b3e8a4e2bdae78b5",
       "min_vram_gb": 8,
-      "backends": {"cuda": true, "tensorrt": true},
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": false
+      },
       "license": "Apache-2.0 (Depth-Anything-3)",
       "recommended_for": "experimental: highest-quality video depth in the lineup (slower than small)",
       "experimental": true,
       "notes": "Official Depth-Anything-3 base checkpoint (vitb backbone, ~541 MB) on the same streaming path as limbo/da3-small. Heavier per window: expect longer inference at large windows; VRAM headroom guard skips TRT builds when another process holds most of the GPU and falls back to PyTorch-CUDA bf16 autocast."
+    },
+    {
+      "name": "vrt_x4",
+      "task": "sr",
+      "version": "Video Restoration Transformer (VRT)",
+      "kind": "clip",
+      "urls": [
+        "https://github.com/JingyunLiang/VRT/releases/download/v0.0/001_VRT_videosr_bi_REDS_6frames.pth"
+      ],
+      "sha256": "64d44c1a6d15b77e83385cb20382bff221dcafdc163abed9f33a7f2037ef94c5",
+      "min_vram_gb": 12,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false,
+        "vulkan": false
+      },
+      "license": "BSD-3-Clause (JingyunLiang/VRT)",
+      "recommended_for": "state-of-the-art video restoration transformer with mutual temporal self-attention",
+      "notes": "Video Restoration Transformer (VRT, Liang et al.): Transformer-based temporal super-resolution operating on video windows. Features window mutual attention, optical-flow warped temporal connections, and exceptional multi-frame temporal stability."
+    },
+    {
+      "name": "rvrt_x4",
+      "task": "sr",
+      "version": "Recurrent Video Restoration Transformer (RVRT)",
+      "kind": "clip",
+      "urls": [
+        "https://github.com/JingyunLiang/RVRT/releases/download/v0.0/001_RVRT_videosr_bi_REDS_30frames.pth"
+      ],
+      "sha256": "23228e0594033f2249e10301b9acceed42cf083fd3f9b087d28c745f840f8a7d",
+      "min_vram_gb": 10,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false,
+        "vulkan": false
+      },
+      "license": "BSD-3-Clause (JingyunLiang/RVRT)",
+      "recommended_for": "fast recurrent video restoration transformer with guided deformable attention",
+      "notes": "Recurrent Video Restoration Transformer (RVRT, Liang et al.): Recurrent temporal feature propagation and guided deformable attention across sliding windows, delivering high temporal fidelity with low memory footprint."
+    },
+    {
+      "name": "basicvsr_pp_x4",
+      "task": "sr",
+      "version": "BasicVSR++ REDS",
+      "kind": "clip",
+      "urls": [
+        "https://download.openmmlab.com/mmediting/restorers/basicvsr_plusplus/basicvsr_plusplus_c64n7_8x1_600k_reds4_20210217-db622b2f.pth"
+      ],
+      "sha256": "db622b2fd4caae0a4c63ab5e54f1cfef7a62a0f3b8ad101aba2eae068d928549",
+      "min_vram_gb": 8,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false,
+        "vulkan": false
+      },
+      "license": "Apache-2.0 (OpenMMLab / Kelvin Chan)",
+      "recommended_for": "second-order grid propagation and flow-guided deformable alignment for video SR",
+      "notes": "BasicVSR++ (Chan et al., CVPR 2022): Renowned champion architecture for video super-resolution using optical flow-guided deformable convolution and second-order bidirectional feature propagation."
+    },
+    {
+      "name": "face_yunet",
+      "task": "face",
+      "version": "YuNet 2023Mar",
+      "urls": [
+        "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+      ],
+      "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+      "min_vram_gb": 0,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": true,
+        "vulkan": false
+      },
+      "license": "Apache-2.0 (OpenCV Zoo)",
+      "recommended_for": "ultra-fast lightweight 5-point facial landmark and bounding box detector",
+      "notes": "YuNet (OpenCV Zoo): High-speed face detection with 5-point facial landmarks for canonical FFHQ alignment."
+    },
+    {
+      "name": "gfp_transformer",
+      "task": "face",
+      "version": "GFPGAN v1.4 - Transformer prior",
+      "urls": [
+        "https://github.com/TencentARC/GFPGAN/releases/download/v1.3.4/GFPGANv1.4.pth"
+      ],
+      "sha256": "e2cd4703ab14f4d01fd1383a8a8b266f9a5833dacee8e6a79d3bf21a1b6be5ad",
+      "min_vram_gb": 4,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false,
+        "vulkan": false
+      },
+      "license": "Apache-2.0 (Tencent ARC)",
+      "recommended_for": "alternative face restoration — generative facial prior (StyleGAN2 decoder)",
+      "notes": "GFPGAN v1.4 clean arch (Wang et al., CVPR 2021): UNet encoder + StyleGAN2 decoder with spatial feature transform (SFT) modulation. Arch vendored at aive/stages/face/_upstream/gfpganv1_clean_arch.py; official checkpoint loads strictly (285/285 keys, weights_only=True). No native strength knob: strength is a blend with the input."
+    },
+    {
+      "name": "codeformer",
+      "task": "face",
+      "version": "CodeFormer NeurIPS 2022",
+      "urls": [
+        "https://github.com/sczhou/CodeFormer/releases/download/v0.1.0/codeformer.pth"
+      ],
+      "sha256": "1009e537e0c2a07d4cabce6355f53cb66767cd4b4297ec7a4a64ca4b8a5684b7",
+      "min_vram_gb": 4,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false,
+        "vulkan": false
+      },
+      "license": "S-Lab License (Zhou et al.)",
+      "recommended_for": "default face restoration — strong identity-preserving detail recovery",
+      "notes": "CodeFormer (Zhou et al., NeurIPS 2022): discrete codebook lookup transformer. Arch vendored at aive/stages/face/_upstream/codeformer_arch.py; official checkpoint loads strictly (515/515 keys, weights_only=True). Native fidelity knob w: 0 = maximum prior restoration, 1 = closest to input."
     }
   ]
 }

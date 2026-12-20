@@ -175,6 +175,7 @@ def load_dav2(weights_path: str | Path, device: str = "cuda", dtype=None):
     """Load the DAv2 Small checkpoint; fatal on ANY state-dict mismatch."""
     import torch
 
+    weights_path = Path(weights_path)
     model = build_dav2(device=device, dtype=dtype)
     if weights_path.suffix.lower() == ".safetensors":
         from safetensors.torch import load_file as _load_st
@@ -300,6 +301,22 @@ class PerFrameDepthRunner:
             d = cv2.resize(d, (self.width, self.height), interpolation=cv2.INTER_LINEAR)
         return minmax_stretch(d)
 
+    def unload(self) -> None:
+        trt = getattr(self, "_trt_runner", None)
+        if trt is not None and hasattr(trt, "unload"):
+            try:
+                trt.unload()
+            except Exception:
+                pass
+        setattr(self, "_trt_runner", None)
+        model = getattr(self, "_torch_model", None)
+        if model is not None and hasattr(model, "parameters"):
+            try:
+                model.to("cpu")
+            except Exception:
+                pass
+        setattr(self, "_torch_model", None)
+
 
 # -- streaming runner ---------------------------------------------------------------
 
@@ -402,6 +419,22 @@ class StreamingDepthRunner:
                 out_t = mv(x)  # [N,mh,mw] positive depth (head runs fp32 inside the arch)
             out = out_t.float().cpu().numpy()
         return np.ascontiguousarray(out, dtype=np.float32)
+
+    def unload(self) -> None:
+        trt = getattr(self, "_trt_runner", None)
+        if trt is not None and hasattr(trt, "unload"):
+            try:
+                trt.unload()
+            except Exception:
+                pass
+        setattr(self, "_trt_runner", None)
+        mv = getattr(self, "_torch_mv", None)
+        if mv is not None and hasattr(mv, "to"):
+            try:
+                mv.to("cpu")
+            except Exception:
+                pass
+        setattr(self, "_torch_mv", None)
 
 
 # -- process-level runner cache ------------------------------------------------------

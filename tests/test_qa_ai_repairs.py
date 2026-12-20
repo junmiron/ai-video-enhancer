@@ -171,6 +171,7 @@ def test_flicker_uses_scunet_when_runner_available(monkeypatch):
 
 def test_flicker_falls_back_to_cv_when_runner_unavailable(monkeypatch):
     monkeypatch.setattr(ai_mod, "get_restore_runner", lambda *a, **k: None)
+    monkeypatch.setattr(ai_mod, "get_rife_repair_runner", lambda *a, **k: None)
     rng = np.random.default_rng(1)
     base = np.full((64, 96, 3), 128, dtype=np.int16)
     frames = []
@@ -296,3 +297,109 @@ def test_restore_runner_pads_to_spec_constraints(monkeypatch):
     # Content must stay at [0,0] after padding (identity model -> exact).
     diff = np.abs(out - frame.astype(np.float32) / 255.0).max()
     assert diff < 1e-6, f"full-frame padded identity max diff {diff:.2e}"
+
+
+def test_restore_runner_unload_drops_model(monkeypatch):
+    runner = _make_runner(monkeypatch, 384, 256, free_vram_bytes=100 * (1 << 30))
+    assert runner._torch_model is not None
+    runner.unload()
+    assert runner._torch_model is None and runner._trt_runner is None
+
+
+# -- RIFE-assisted repairs (stub runner, no GPU/weights) ------------------------
+
+
+def _stub_rife(seen=None):
+    """Stub for the RIFE repair runner: (prev, next, t) -> HWC uint8 midpoint."""
+
+    def _run(prev, nxt, t):
+        if seen is not None:
+            seen.append((prev.shape, nxt.shape, t))
+        return ((prev.astype(np.uint16) + nxt.astype(np.uint16)) // 2).astype(np.uint8)
+
+    return _run
+
+
+def test_flicker_uses_rife_when_scunet_unavailable(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ai_mod, "get_restore_runner", lambda *a, **k: None)
+    monkeypatch.setattr(ai_mod, "get_rife_repair_runner", lambda w, h: _stub_rife(seen))
+    rng = np.random.default_rng(0)
+    frame = (rng.integers(60, 200, size=(48, 64, 3))).astype(np.uint8)
+    mask = np.zeros((48, 64), dtype=np.float32)
+    mask[10:30, 20:40] = 1.0
+
+    out, method = repair(ArtifactType.FLICKER, _ctx(frame, mask))
+    assert method == "rife-stabilize" and out.dtype == np.uint8 and seen
+    # targeted: outside the mask the frame is untouched
+    assert np.array_equal(out[0:5, 0:5], frame[0:5, 0:5])
+
+
+def test_ghosting_uses_rife_when_available(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ai_mod, "get_rife_repair_runner", lambda w, h: _stub_rife(seen))
+    rng = np.random.default_rng(1)
+    frame = (rng.integers(60, 200, size=(48, 64, 3))).astype(np.uint8)
+    mask = np.zeros((48, 64), dtype=np.float32)
+    mask[10:30, 20:40] = 1.0
+
+    out, method = repair(ArtifactType.GHOSTING, _ctx(frame, mask))
+    assert method == "rife-reinterp" and out.dtype == np.uint8 and seen
+
+
+def test_ghosting_without_rife_uses_neighbour_blend(monkeypatch):
+    monkeypatch.setattr(ai_mod, "get_rife_repair_runner", lambda *a, **k: None)
+    rng = np.random.default_rng(2)
+    frame = (rng.integers(60, 200, size=(48, 64, 3))).astype(np.uint8)
+    mask = np.zeros((48, 64), dtype=np.float32)
+    mask[10:30, 20:40] = 1.0
+
+    out, method = repair(ArtifactType.GHOSTING, _ctx(frame, mask))
+    assert method == "neighbor-blend" and out.dtype == np.uint8
+
+
+# -- runner-cache lifecycle (Fix #4: QA must release its models) ------------------
+
+
+class _StubRunner:
+    def __init__(self):
+        self.unloaded = False
+
+    def unload(self):
+        self.unloaded = True
+
+
+def test_clear_restore_runner_cache_unloads_and_empties(monkeypatch):
+    restore, rife = _StubRunner(), _StubRunner()
+    monkeypatch.setattr(
+        ai_mod, "_runner_cache",
+        {("scunet", 64, 48): restore, ("deepdeband_f", 64, 48): None},
+    )
+    monkeypatch.setattr(ai_mod, "_rife_cache", {(64, 48): rife})
+
+    ai_mod.clear_restore_runner_cache()
+
+    assert restore.unloaded and rife.unloaded
+    assert ai_mod._runner_cache == {} and ai_mod._rife_cache == {}
+
+
+def test_qa_stage_unload_releases_runner_caches(monkeypatch):
+    from aive.stages.qa.stage import QAConfig, QAStage
+
+    restore, rife = _StubRunner(), _StubRunner()
+    monkeypatch.setattr(ai_mod, "_runner_cache", {("scunet", 64, 48): restore})
+    monkeypatch.setattr(ai_mod, "_rife_cache", {(64, 48): rife})
+
+    QAStage(QAConfig()).unload()
+
+    assert restore.unloaded and rife.unloaded
+    assert ai_mod._runner_cache == {} and ai_mod._rife_cache == {}
+
+
+def test_qa_unload_safe_when_caches_empty(monkeypatch):
+    from aive.stages.qa.stage import QAConfig, QAStage
+
+    monkeypatch.setattr(ai_mod, "_runner_cache", {})
+    monkeypatch.setattr(ai_mod, "_rife_cache", {})
+    QAStage(QAConfig()).unload()  # must not raise
+

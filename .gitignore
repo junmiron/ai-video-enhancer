@@ -26,6 +26,9 @@ samples/
 # Locally-bundled model files (personal use; not committed)
 assets/models/bundled/
 
+# Face detector ONNX asset (downloaded via the manifest entry `face_yunet` on first use)
+assets/models/face/
+
 # staged FFmpeg binaries (build artifact; re-staged by packaging/build.ps1)
 packaging/ffmpeg-bin/
 

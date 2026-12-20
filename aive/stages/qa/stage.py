@@ -128,6 +128,17 @@ class QAStage:
 
     # -- stage interface ------------------------------------------------------
 
+    def unload(self) -> None:  # noqa - cleanup must never fail a job.
+        """Release the QA repair models (SCUNet / deepDeband / RIFE) held in the
+        module-level runner caches so VRAM is free for later stages and jobs.
+        """
+        from .repairs.ai import clear_restore_runner_cache
+
+        try:  # noqa - cleanup must never fail a job
+            clear_restore_runner_cache()
+        except Exception:
+            pass
+
     def output_dims(self, ctx) -> tuple[int, int]:
         """QA never changes resolution — identity."""
         return (ctx.width, ctx.height)

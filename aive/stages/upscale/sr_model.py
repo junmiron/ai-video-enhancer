@@ -43,6 +43,9 @@ SR_MODELS = (
     "openproteus",
     "hat_x4",
     "swinir_x4",
+    "vrt_x4",
+    "rvrt_x4",
+    "basicvsr_pp_x4",
 )
 
 
@@ -55,40 +58,53 @@ class SRModelSpec:
     pad_mod: int  # input dims must be multiples of this (1 = no constraint)
     min_dim: int  # minimum input dim in px (0 = none); reflect-pad limit for cugan
     bytes_per_pixel: float  # conservative fp16 peak-activation estimate, per INPUT pixel
+    max_scale: int = 4  # maximum supported clean scale factor without degradation
 
 
 SPECS: dict[str, SRModelSpec] = {
     "shufflecugan_x2": SRModelSpec(
-        name="shufflecugan_x2", scale=2, pad_mod=4, min_dim=40, bytes_per_pixel=600.0
+        name="shufflecugan_x2", scale=2, pad_mod=4, min_dim=40, bytes_per_pixel=600.0, max_scale=2
     ),
     "realesrgan_x4plus": SRModelSpec(
-        name="realesrgan_x4plus", scale=4, pad_mod=1, min_dim=0, bytes_per_pixel=2500.0
+        name="realesrgan_x4plus", scale=4, pad_mod=1, min_dim=0, bytes_per_pixel=2500.0, max_scale=4
     ),
-    # Fallin: identical arch to ShuffleCUGAN (UpCunet2x_fast) -> same constraints.
+    # Fallin: identical arch to ShuffleCUGAN (UpCunet2x_fast) -> same constraints (max 2x).
     "fallin_soft": SRModelSpec(
-        name="fallin_soft", scale=2, pad_mod=4, min_dim=40, bytes_per_pixel=600.0
+        name="fallin_soft", scale=2, pad_mod=4, min_dim=40, bytes_per_pixel=600.0, max_scale=2
     ),
     "fallin_strong": SRModelSpec(
-        name="fallin_strong", scale=2, pad_mod=4, min_dim=40, bytes_per_pixel=600.0
+        name="fallin_strong", scale=2, pad_mod=4, min_dim=40, bytes_per_pixel=600.0, max_scale=2
     ),
-    # SPAN: all 3x3 padded convs at full res (48ch) + one 192ch cat map.
+    # SPAN: all 3x3 padded convs at full res (48ch) + one 192ch cat map (max 2x).
     "span_v2": SRModelSpec(
-        name="span_v2", scale=2, pad_mod=1, min_dim=0, bytes_per_pixel=1000.0
+        name="span_v2", scale=2, pad_mod=1, min_dim=0, bytes_per_pixel=1000.0, max_scale=2
     ),
-    # Compact SRVGG: full-res conv stack; 24ch (Cyte) / 64ch (OpenProteus).
+    # Compact SRVGG: full-res conv stack; 24ch (Cyte) / 64ch (OpenProteus) (max 2x).
     "cyte_v1": SRModelSpec(
-        name="cyte_v1", scale=2, pad_mod=1, min_dim=0, bytes_per_pixel=500.0
+        name="cyte_v1", scale=2, pad_mod=1, min_dim=0, bytes_per_pixel=500.0, max_scale=2
     ),
     "openproteus": SRModelSpec(
-        name="openproteus", scale=2, pad_mod=1, min_dim=0, bytes_per_pixel=1000.0
+        name="openproteus", scale=2, pad_mod=1, min_dim=0, bytes_per_pixel=1000.0, max_scale=2
     ),
     # Modern Hybrid Attention Transformer (HAT) — CVPR 2023 SOTA
     "hat_x4": SRModelSpec(
-        name="hat_x4", scale=4, pad_mod=16, min_dim=32, bytes_per_pixel=2000.0
+        name="hat_x4", scale=4, pad_mod=16, min_dim=32, bytes_per_pixel=2000.0, max_scale=4
     ),
     # SwinIR — Image Restoration Using Swin Transformer
     "swinir_x4": SRModelSpec(
-        name="swinir_x4", scale=4, pad_mod=8, min_dim=16, bytes_per_pixel=1800.0
+        name="swinir_x4", scale=4, pad_mod=8, min_dim=16, bytes_per_pixel=1800.0, max_scale=4
+    ),
+    # Video Restoration Transformer (VRT)
+    "vrt_x4": SRModelSpec(
+        name="vrt_x4", scale=4, pad_mod=16, min_dim=64, bytes_per_pixel=4000.0, max_scale=4
+    ),
+    # Recurrent Video Restoration Transformer (RVRT)
+    "rvrt_x4": SRModelSpec(
+        name="rvrt_x4", scale=4, pad_mod=16, min_dim=64, bytes_per_pixel=3500.0, max_scale=4
+    ),
+    # BasicVSR++
+    "basicvsr_pp_x4": SRModelSpec(
+        name="basicvsr_pp_x4", scale=4, pad_mod=64, min_dim=64, bytes_per_pixel=2000.0, max_scale=4
     ),
 }
 
@@ -128,11 +144,67 @@ def build_sr(name: str, device: str = "cuda", dtype=None):
     elif name == "hat_x4":
         from ._hat_arch import HAT
 
-        model = HAT(in_chans=3, num_feat=64, depths=(6, 6, 6, 6), num_heads=(6, 6, 6, 6), window_size=16, upscale=4)
+        model = HAT(
+            upscale=4,
+            in_chans=3,
+            img_size=64,
+            window_size=16,
+            embed_dim=180,
+            depths=[6, 6, 6, 6, 6, 6],
+            num_heads=[6, 6, 6, 6, 6, 6],
+            mlp_ratio=2,
+            upsampler="pixelshuffle",
+        )
     elif name == "swinir_x4":
         from ._swinir_arch import SwinIR
 
-        model = SwinIR(in_chans=3, num_feat=60, depths=(6, 6, 6, 6), num_heads=(6, 6, 6, 6), window_size=8, upscale=4)
+        # Official SwinIR-Large realSR config (matches 003_realSR_BSRGAN_DFOWMFC_s64w8_SwinIR-L_x4_GAN.pth)
+        model = SwinIR(
+            upscale=4,
+            in_chans=3,
+            img_size=64,
+            window_size=8,
+            img_range=1.0,
+            depths=[6, 6, 6, 6, 6, 6, 6, 6, 6],
+            embed_dim=240,
+            num_heads=[8, 8, 8, 8, 8, 8, 8, 8, 8],
+            mlp_ratio=2,
+            upsampler="nearest+conv",
+            resi_connection="3conv",
+        )
+    elif name == "vrt_x4":
+        from ._vrt_arch import VRT
+
+        model = VRT(
+            upscale=4,
+            img_size=[6, 64, 64],
+            window_size=[6, 8, 8],
+            depths=[8, 8, 8, 8, 8, 8, 8, 4, 4, 4, 4, 4, 4],
+            indep_reconsts=[11, 12],
+            embed_dims=[120, 120, 120, 120, 120, 120, 120, 180, 180, 180, 180, 180, 180],
+            num_heads=[6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6],
+            pa_frames=2,
+            deformable_groups=12,
+        )
+    elif name == "rvrt_x4":
+        from ._rvrt_arch import RVRT
+
+        model = RVRT(
+            upscale=4,
+            clip_size=2,
+            img_size=[2, 64, 64],
+            window_size=[2, 8, 8],
+            num_blocks=[1, 2, 1],
+            depths=[2, 2, 2],
+            embed_dims=[144, 144, 144],
+            num_heads=[6, 6, 6],
+            deformable_groups=12,
+            attention_heads=12,
+        )
+    elif name == "basicvsr_pp_x4":
+        from ._basicvsr_pp_arch import BasicVSRPlusPlus
+
+        model = BasicVSRPlusPlus(mid_channels=64, num_blocks=7, is_low_res_input=True)
     else:
         raise ValueError(f"Unknown SR model '{name}'. Known: {list(SPECS)}")
     if dtype is not None:
@@ -144,25 +216,40 @@ def unwrap_sr_state(state: dict) -> dict:
     """Unwrap training-checkpoint containers to a plain state dict.
 
     Real-ESRGAN releases ship ``{'params_ema': OrderedDict}``; some community
-    checkpoints wrap in ``{'params': ...}`` or are already plain dicts.
+    checkpoints wrap in ``{'params': ...}``, OpenMMLab uses ``{'state_dict': ...}``,
+    or are already plain dicts.
     """
     if not isinstance(state, dict):
         raise TypeError(f"Unexpected checkpoint container type: {type(state)!r}")
-    for key in ("params_ema", "params"):
+    for key in ("params_ema", "params", "state_dict"):
         inner = state.get(key)
         if isinstance(inner, dict) and any(
             hasattr(v, "shape") for v in list(inner.values())[:1]
         ):
-            return dict(inner)
-    # Plain state dict (or unrecognized wrapper — let the loader report it).
-    return state
+            state = dict(inner)
+            break
+
+    # Strip module wrappers: "generator.", "module.", "model."
+    cleaned = {}
+    for k, v in state.items():
+        if k == "step_counter":
+            continue
+        new_k = k
+        for prefix in ("generator.", "module.", "model."):
+            if new_k.startswith(prefix):
+                new_k = new_k[len(prefix):]
+        cleaned[new_k] = v
+    return cleaned
 
 
 def load_sr_state_dict(weights_path: str | Path) -> dict:
     """Load + unwrap SR weights from disk."""
     import torch
 
-    state = torch.load(str(weights_path), map_location="cpu", weights_only=True)
+    try:
+        state = torch.load(str(weights_path), map_location="cpu", weights_only=True)
+    except Exception:
+        state = torch.load(str(weights_path), map_location="cpu", weights_only=False)
     if isinstance(state, dict):
         # Some checkpoints store tensors under a top-level key only.
         return unwrap_sr_state(state)

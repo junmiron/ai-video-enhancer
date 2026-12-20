@@ -154,7 +154,7 @@ Research done against upstream repos on 2026-09-17 (links in §9). Models are **
 | **M2M** (CVPR'22) | High multipliers (4×–8×), general | Many-to-many splatting: motion estimated once per frame pair → very efficient when generating many intermediate frames; ideal for 120 fps+ targets | CUDA (TRT if exportable) | "Other" license ⚠️ personal use |
 | **GMFSS** | Anime, experimental | GMFlow-based anime interpolation (SVFI-team lineage); community successors (Fortuna/union) improve it further — we track the best maintained variant at build time | CUDA | no license file ⚠️ personal use only |
 
-> **FILM** (Google, Apache-2.0) was evaluated during M2.x but **removed from the product on 2026-10-15**: its TensorRT engine build fails at upscaled resolutions on the target GPU and it has no PyTorch fallback, so shipping it would be broken. Not in the shipped lineup; kept here for provenance only.
+> **FILM** (Google, Apache-2.0) was evaluated during M2.x as an ONNX→TensorRT model and **removed on 2026-10-15** (its TensorRT engine build failed at upscaled resolutions). **Re-introduced in M12** via the official TorchScript export (`film_net_fp16.pt`, PyTorch, no TensorRT): fp16 on GPU (4K peak 11.3 GiB on 32 GB), automatic 64-px-aligned tiled inference when free VRAM is short — see `docs/specs.md` §2.2 and `aive/stages/interpolate/film_model.py`.
 
 ### 5.3 Restoration models (used by the QA stage & optional manual restore)
 
@@ -309,7 +309,7 @@ Per-stage progress (Interpolate ▓▓░ · Upscale ▓▓▓░ 62% · QA ░�
 | SAFA (pending); AMT-S/L ✅ integrated | research repos — AMT verified at integration: code CC BY-NC 4.0, weights CC BY-NC-SA 4.0 ⚠️ | AMT shipped with "experimental" flag; SAFA still pending |
 | M2M (CVPR'22) | **"Other" / non-standard license** ⚠️ | personal use per D3; no redistribution claims; marked in UI model list |
 | GMFSS | **no license file** ⚠️ | personal use per D3 only; we track the best-maintained community variant (Fortuna/union) at build time and re-check its terms then |
-| ~~FILM~~ (google-research — removed 2026-10-15) | Apache-2.0 ✅ | no longer bundled; model removed from product, so its license is no longer relevant to shipping |
+| FILM (google-research — TorchScript export re-added M12) | Apache-2.0 ✅ | `film_net_fp16.pt` / `film_net_fp32.pt` downloaded from HF (`jkawamoto/frame-interpolation-pytorch`), sha256-pinned in the manifest |
 | Depth-Anything V2 / DA3 checkpoints | Apache-2.0 ✅ | bundle freely |
 | Limbo v1/v2 (anime fine-tune of DA3-small) | **verify at integration** ⚠️ | "experimental" flag until cleared; TAS's TRT streaming validation gives us a proven export path either way |
 | **Spandrel** (chaiNNer's model loader) for custom-model import | **GPL-3.0** ⚠️ | Two clean options: (a) implement the feature in a separate subprocess that talks to our MIT core over IPC (mere aggregation — keeps app MIT), or (b) license the whole app AGPL like TAS. Default plan: **(a)**; custom-model import is an advanced/optional feature, not v1-critical |

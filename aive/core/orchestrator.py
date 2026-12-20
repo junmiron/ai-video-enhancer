@@ -23,6 +23,7 @@ from ..stages.ingest import MediaInfo, decode_frames, probe
 from ..stages.interpolate.gapplan import estimate_output_frames  # pure Python, no torch
 from ..stages.scenes import detect_scenes
 from .checkpoint import CheckpointStore, Segment
+from .frame_spool import FrameSpool
 from .events import (
     ErrorEvent,
     JobFinished,
@@ -58,6 +59,7 @@ class PipelineConfig:
     sr_enabled: bool = False
     sr_model: str = "shufflecugan_x2"  # registry name (task=sr)
     sr_scale: int | None = None  # target output scale; None -> model's native scale
+    sr_passes: list = field(default_factory=list)  # list of {"model": str, "scale": int} for staged multi-pass SR
 
     # Artifact QA / restore (M4) — design.md §4.4 user controls
     qa_enabled: bool = True
@@ -88,6 +90,12 @@ class PipelineConfig:
     widescreen_center_safe: float = 0.60
     widescreen_blur: int = 45
 
+    # Face restoration
+    face_enabled: bool = False
+    face_model: str = "codeformer"
+    face_fidelity: float = 0.90
+    face_detection_threshold: float = 0.50
+
     # Depth map pass (M5) & 2D-to-3D Stereoscopy — independent output, runs after enhance
     depth_enabled: bool = False
     depth_model: str = "depth_anything_3_small"  # registry name (task=depth): depth_anything_3_small | limbo_v2 | ...
@@ -100,6 +108,9 @@ class PipelineConfig:
     stereo_separation: float = 0.02
     stereo_convergence: float = 0.5
     stereo_inpaint: str = "fast"
+
+    # Hardware acceleration / inference backend preference
+    inference_backend: str = "auto"  # auto | tensorrt | cuda | onnx | vulkan
 
     @classmethod
     def from_settings(cls, s: Settings) -> "PipelineConfig":
@@ -119,6 +130,7 @@ class PipelineConfig:
             sr_enabled=s.sr_enabled,
             sr_model=s.sr_model,
             sr_scale=s.sr_scale,
+            sr_passes=list(getattr(s, "sr_passes", [])),
             qa_enabled=s.qa_enabled,
             qa_mode=s.qa_mode,
             qa_proxy_height=s.qa_proxy_height,
@@ -138,6 +150,10 @@ class PipelineConfig:
             widescreen_mode=s.widescreen_mode,
             widescreen_center_safe=s.widescreen_center_safe,
             widescreen_blur=s.widescreen_blur,
+            face_enabled=s.face_enabled,
+            face_model=s.face_model,
+            face_fidelity=s.face_fidelity,
+            face_detection_threshold=s.face_detection_threshold,
             depth_enabled=s.depth_enabled,
             depth_model=s.depth_model,
             depth_output=s.depth_output,
@@ -149,6 +165,7 @@ class PipelineConfig:
             stereo_separation=s.stereo_separation,
             stereo_convergence=s.stereo_convergence,
             stereo_inpaint=s.stereo_inpaint,
+            inference_backend=getattr(s, "inference_backend", "auto"),
         )
 
     def interpolate_config(self):
@@ -163,15 +180,30 @@ class PipelineConfig:
             target_fps=self.fi_target_fps,
             multiplier=self.fi_multiplier,
             dedup_threshold=self.fi_dedup_threshold,
+            backend=self.inference_backend,
         )
 
     def upscale_config(self):
         """UpscaleConfig for this pipeline, or None when SR is disabled."""
         if not self.sr_enabled:
             return None
-        from ..stages.upscale.stage import UpscaleConfig  # lazy: pulls torch deps
+        from ..stages.upscale.stage import SRPassConfig, UpscaleConfig  # lazy: pulls torch deps
 
-        return UpscaleConfig(enabled=True, model=self.sr_model, scale=self.sr_scale)
+        passes = []
+        raw_passes = getattr(self, "sr_passes", None) or []
+        for p in raw_passes:
+            if isinstance(p, dict) and p.get("model"):
+                passes.append(SRPassConfig(model=p["model"], scale=p.get("scale"), backend=p.get("backend", self.inference_backend)))
+            elif isinstance(p, SRPassConfig):
+                passes.append(p)
+
+        return UpscaleConfig(
+            enabled=True,
+            model=self.sr_model,
+            scale=self.sr_scale,
+            passes=passes,
+            backend=self.inference_backend,
+        )
 
     def qa_config(self):
         """QAConfig for this pipeline, or None when QA is disabled."""
@@ -213,6 +245,19 @@ class PipelineConfig:
             mode=self.widescreen_mode,
             center_safe_ratio=self.widescreen_center_safe,
             ambient_blur=self.widescreen_blur,
+        )
+
+    def face_config(self):
+        """FaceConfig for this pipeline, or None when face restoration is disabled."""
+        if not self.face_enabled:
+            return None
+        from ..stages.face.stage import FaceConfig  # lazy: pulls cv2 and torch deps
+
+        return FaceConfig(
+            enabled=True,
+            model=self.face_model,
+            fidelity=self.face_fidelity,
+            detection_threshold=self.face_detection_threshold,
         )
 
     def depth_config(self):
@@ -346,6 +391,7 @@ def build_stage_chain(cfg: PipelineConfig) -> list[Stage]:
     ws_cfg = cfg.widescreen_config()
     fi_cfg = cfg.interpolate_config()
     sr_cfg = cfg.upscale_config()
+    face_cfg = cfg.face_config()
     qa_cfg = cfg.qa_config()
 
     stages: list[Stage] = []
@@ -372,6 +418,12 @@ def build_stage_chain(cfg: PipelineConfig) -> list[Stage]:
     for st in (first, second):
         if st is not None:
             stages.append(st)
+
+    if face_cfg is not None:
+        from ..stages.face.stage import FaceStage  # lazy: pulls cv2 and torch deps
+
+        stages.append(FaceStage(face_cfg))
+
     if qa_cfg is not None:
         from ..stages.qa.stage import QAStage  # lazy: pulls cv2 deps
 
@@ -520,10 +572,14 @@ def run_pipeline(
     qa_stage = next((s for s in stages if getattr(s, "name", "") == "qa"), None)
 
     # Final frame dimensions: fold the declarative output_dims over the chain.
+    # Also record each stage's output size — an intermediate stage's frames are
+    # spooled to disk (bounded RAM) and read back at exactly that geometry.
+    stage_dims: list[tuple[int, int]] = []
     out_w, out_h = info.width, info.height
     for st in stages:
         probe_ctx = StageContext(out_w, out_h, info.fps)
         out_w, out_h = st.output_dims(probe_ctx)
+        stage_dims.append((out_w, out_h))
     if (out_w, out_h) != (info.width, info.height):
         log.info("Output resolution: %dx%d -> %dx%d", info.width, info.height, out_w, out_h)
 
@@ -533,6 +589,7 @@ def run_pipeline(
     total_frames = sum(seg_out_counts)
     frames_done_global = 0
 
+    spools: list[FrameSpool] = []  # per-segment intermediate-stage frame spools
     try:
         # Last stage whose generator was fully consumed. Persists ACROSS segments so that
         # at each segment boundary the previous segment's last-loaded GPU model is released
@@ -558,6 +615,7 @@ def run_pipeline(
                 control=control,
             )
             stream: Iterator[np.ndarray] = raw
+            spools = []
             fi_ratio_seg: tuple[int, int] | None = (num, den) if fi_cfg is not None else None
             # Expected frames each stage yields for this segment (§3.1): fold every chain
             # prefix through ``stage_frame_counts`` so progress bars are comparable across
@@ -581,7 +639,23 @@ def run_pipeline(
                     except Exception as exc:   # noqa
                         log.warning("Unloading stage %s between stages failed: %s", getattr(finished, "name", finished), exc)
                     _empty_cuda_cache()      # flush torch allocator cache so freed VRAM is reusable immediately
-                stream = list(_counting_frames(st.process(stream, ctx), st.name, per_stage_counts[idx], emit=_emit))
+                counted = _counting_frames(st.process(stream, ctx), st.name, per_stage_counts[idx], emit=_emit)
+                if idx == len(stages) - 1:
+                    # Last stage: stream straight into the lossless chunk encoder
+                    # (no full-segment list in RAM).
+                    stream = counted
+                else:
+                    # Intermediate stage: finish it eagerly so its GPU model can be
+                    # released before the next stage loads, and hold its frames in a
+                    # disk spool instead of a Python list (bounded RAM — see
+                    # aive/core/frame_spool.py; a 600-frame 4K segment is ~15 GB).
+                    sw, sh = stage_dims[idx]
+                    spool = FrameSpool(
+                        store.dir / "spool" / f"seg{seg.index:04d}_stage{idx:02d}.raw", sw, sh
+                    )
+                    spools.append(spool)
+                    spool.write(counted)
+                    stream = iter(spool)
                 finished = st   # keep resident until the next stage transition or job end
 
             def _on_frame(i: int):
@@ -595,7 +669,11 @@ def run_pipeline(
 
             seg_file = store.segment_file(seg.index)
             # Chunks carry the FINAL (post-stage) dimensions — e.g. upscaled.
-            encode_lossless(_throttled_frames(stream, 30, _on_frame), seg_file, out_w, out_h, out_fps_str)
+            try:
+                encode_lossless(_throttled_frames(stream, 30, _on_frame), seg_file, out_w, out_h, out_fps_str)
+            finally:
+                for sp in spools:
+                    sp.close()
             frames_done_global += seg_out_counts[seg.index]
             store.mark_done(seg.index)
             _emit(StageFinished(stage="process", elapsed_s=time.time() - t_seg))
@@ -628,12 +706,16 @@ def run_pipeline(
     except PipelineCancelled:
         # Release any resident GPU models so VRAM isn't lingered into this worker
         # process across jobs (e.g. a SeedVR DiT left on the GPU).
+        for sp in spools:
+            sp.close()
         _release_stages(stages)
         log.warning("Pipeline cancelled by user.")
         raise
     except Exception as exc:
         # Release any resident GPU models so VRAM isn't lingered into this worker
         # process across jobs (e.g. a SeedVR DiT left on the GPU by a failed segment).
+        for sp in spools:
+            sp.close()
         _release_stages(stages)
         log.warning("Unloading stages after pipeline error: %s", exc)
         _emit(ErrorEvent(message=str(exc)))

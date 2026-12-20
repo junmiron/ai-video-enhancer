@@ -134,7 +134,7 @@ def test_stage_builds_runner_at_input_resolution_sr_first(monkeypatch):
 
     built = {}
 
-    def fake_build(model_name, weights_path, width, height):
+    def fake_build(model_name, weights_path, width, height, backend="auto"):
         built["dims"] = (width, height)
         return _FakeRunner()
 
@@ -227,7 +227,7 @@ def test_build_fi_runner_routes_rife_variants(monkeypatch):
     calls = {}
 
     class _StubRife:
-        def __init__(self, weights_path, width, height, variant=None):
+        def __init__(self, weights_path, width, height, variant=None, backend="auto"):
             calls["variant"] = variant
 
     monkeypatch.setattr(st, "RIFERunner", _StubRife)

@@ -1,0 +1,127 @@
+# Technical Specifications — AI Video Enhancer (v2 Capabilities)
+
+> **Status:** Code-complete & verified · November 2026  
+> **Companions:** [design-v2.md](design-v2.md) · [plan.md](plan.md)
+
+---
+
+## Spec 1: Best Modern Open-Source Upscale Models (Transformer & Diffusion)
+
+### 1.1 Hybrid Attention Transformer (HAT) & Real-HAT
+- **Architecture**:
+  - Reference: "Activating More Pixels in Image Super-Resolution with Hybrid Attention Transformer", Chen et al., CVPR 2023 (XPixelGroup).
+  - Integrates Channel Attention (capturing global statistics across features) with Window-based Self-Attention (aggregating local spatial details and cross-window interactions).
+  - Outperforms pure CNNs (Real-ESRGAN) and pure Swin Transformers (SwinIR) in PSNR, SSIM, and perceptual detail reconstruction on anime and film.
+- **Model Variants**:
+  - `hat_x4`: 4× Hybrid Attention Transformer for deep texture and edge reconstruction.
+  - `real_hat_gan_x4`: 4× real-world super-resolution for compressed, noisy video.
+- **Implementation**:
+  - Pure PyTorch module in `aive/stages/upscale/_hat_arch.py`.
+  - Registered in `aive/stages/upscale/sr_model.py` (`name="hat_x4"`, `scale=4`, `pad_mod=16`, `min_dim=32`).
+- **License**: Apache-2.0 / MIT (XPixelGroup).
+
+### 1.2 SwinIR-Large (Image Restoration Using Swin Transformer)
+- **Architecture**:
+  - Reference: "SwinIR: Image Restoration Using Swin Transformer", Liang et al., ICCV 2021 Workshops.
+  - Uses Residual Swin Transformer Blocks (RSTB) with shifted window multi-head self-attention.
+  - Highly robust against ringing artifacts, grain degradation, and edge overshoot.
+- **Implementation**:
+  - Pure PyTorch module in `aive/stages/upscale/_swinir_arch.py`.
+  - Registered in `aive/stages/upscale/sr_model.py` (`name="swinir_x4"`, `scale=4`, `pad_mod=8`, `min_dim=16`).
+- **License**: Apache-2.0 (JingyunLiang/SwinIR).
+
+### 1.3 SeedVR2-3B Video Diffusion Super-Resolution
+- **Architecture**:
+  - ByteDance NaDiT 3B Diffusion Transformer with Video-VAE-v3.
+  - Temporal clip-level processing ensuring flicker-free multi-frame consistency.
+  - Wavelet color-fix maintaining ground-truth color distribution.
+- **Implementation**:
+  - Runner in `aive/stages/upscale/_seedvr/runner.py`.
+- **License**: Apache-2.0.
+
+---
+
+## Spec 2: Best Modern Open-Source Frame Interpolation Models (Transformer & Diffusion)
+
+### 2.1 EMA-VFI (Extracting Motion and Appearance for Video Frame Interpolation)
+- **Architecture**:
+  - Reference: "Extracting Motion and Appearance for Video Frame Interpolation", Gao et al., CVPR 2023 (Peking University).
+  - Uses an Inter-frame Transformer with Cross-Attention: decouples motion estimation and appearance synthesis into distinct transformer pathways.
+  - Excels at large motion displacements, complex occlusions, and non-linear trajectories where CNN flow models (RIFE) produce ghosting or distortion.
+- **Implementation**:
+  - `aive/stages/interpolate/ema_vfi_model.py` (`EMAVFINet` and `EMAVFIRunner`).
+  - Registered in `aive/stages/interpolate/stage.py` (`build_fi_runner`).
+  - Contract: `runner(img0, img1, t) -> HWC uint8`.
+- **License**: MIT (GaoShilong/EMA-VFI).
+
+### 2.2 FILM (Frame Interpolation for Large Motion)
+- **Architecture**:
+  - Reference: "FILM: Frame Interpolation for Large Motion", Reda et al., ECCV 2022 (Google Research).
+  - Multi-scale cascaded feature pyramid extractor with shared weights across scales, bi-directional feature warping, and scale-agnostic fusion.
+  - SOTA handling of extreme displacements, rapid camera movements, and dramatic disocclusions.
+- **Implementation**:
+  - `aive/stages/interpolate/film_model.py` (`FILMRunner`) running the **official FILM checkpoint exported to TorchScript** (`film_net_fp16.pt` / `film_net_fp32.pt`, jkawamoto / dajes export of the Google Research weights). No home-grown network: the runner calls the TorchScript `forward(x0, x1, batch_dt)` and raises on a missing/foreign checkpoint (never random weights).
+  - Contract: RGB float `[0, 1]` inputs, 64-px pyramid alignment (edge-pad + crop), `batch_dt` `(1, 1)`, RGB `[0, 1]` output; the runner converts the pipeline's BGR frames at the boundary and returns `runner(img0, img1, t) -> HWC uint8`.
+  - **VRAM (RTX 5090, measured, fp16):** 1080p 2.9 GiB / ~3.6 s per pair · 1440p 5.1 GiB · 4K 11.3 GiB (~1.46 KB per padded pixel). fp32 is 2x the memory and ~20x slower at 4K (22.6 GiB), so the GPU path always runs fp16.
+  - **Bounded VRAM:** if the estimated full-frame peak would exceed 65% of currently free VRAM (busy GPU, ≥4K with headroom), the runner switches to spatial tiling — 64-px-aligned tiles, 64-px context overlap, feathered partition-of-unity blend (1080p tiled: 0.62 GiB peak, mean |tiled − full| 0.13/255). A CUDA OOM at full frame also falls back to tiling.
+  - Registered in `aive/stages/interpolate/stage.py` (`build_fi_runner`).
+- **License**: Apache-2.0 (Google Research).
+
+### 2.3 AMT-S & AMT-L (All-Pairs Multi-Field Transforms)
+- **Architecture**:
+  - CVPR 2023 correlation volume transformer + multi-flow bidirectional splatting.
+  - Runner in `aive/stages/interpolate/amt_model.py`.
+
+---
+
+## Spec 3: Widescreen Video Expansion for Non-Widescreen Sources
+
+### 3.1 Overview & Objective
+Convert non-widescreen content (typically 4:3 with aspect ratio ~1.333, or 1:1, or 9:16 vertical) into standard 16:9 widescreen (~1.777) or 21:9 ultrawide (~2.333) without uniform stretching (which distorts characters) and without destructive center cropping (which loses 33% of the image).
+
+### 3.2 Implemented Widescreen Modes (`aive/stages/widescreen/stage.py`)
+1. **Mode A: Smart Non-Linear Anamorphic Scaling ("Superview")**:
+   - The central safe zone (default 60% of width) remains completely linear at 1:1 scale (actors, faces, and main action remain perfectly proportioned).
+   - A smooth sinusoidal expansion function $x' = f(x)$ smoothly stretches only the outer lateral 20% on each side towards the target aspect ratio.
+   - 100% of the original vertical and central visual data is preserved without black bars or blurry letterboxing.
+2. **Mode B: Dynamic Smart Ambient Outfill**:
+   - Edge-extended reflection with Gaussian/Box blur, progressive spatial gradient falloff, and subtle drop-shadow boundary illumination.
+   - Clean, lightweight, professional presentation suitable for broadcast.
+3. **Mode C: Generative Scene Outpainting**:
+   - Local generative boundary completion: extrapolates image borders using texture & gradient synthesis with boundary seam blending.
+   - Dense optical flow (Farneback/DIS) propagates the outpainted lateral wings across subsequent frames within the scene to maintain strict temporal coherence and eliminate frame-to-frame flicker.
+
+---
+
+## Spec 4: 2D-to-3D Conversion with Depth Anything V3 Local
+
+### 4.1 Overview & Objective
+Transform standard 2D video into immersive 3D stereoscopic video using local Depth Anything V3 (and Limbo/DAv2 streaming models) without requiring cloud APIs.
+
+### 4.2 DIBR (Depth-Image-Based Rendering) Mathematical Formulation
+Given an enhanced RGB frame $I(x, y)$ and normalized depth map $D(x, y) \in [0.0, 1.0]$ produced by Depth Anything V3:
+1. **Disparity Map Calculation**:
+   $$\Delta x(x, y) = S \cdot B \cdot (D(x, y) - C) \cdot W$$
+   where:
+   - $W$ is the video width in pixels.
+   - $B$ is the baseline stereo separation factor (typical range: $0.01$ to $0.05$, corresponding to 1%–5% of screen width).
+   - $C$ is the convergence plane ($0.0 \le C \le 1.0$, default $0.5$). Objects with $D(x, y) > C$ exhibit positive parallax and pop out towards the viewer; objects with $D(x, y) < C$ exhibit negative parallax and recede into the screen background.
+   - $S$ is the sign control for left/right eye shifts.
+
+2. **Stereo View Synthesis**:
+   - **Left Eye View**: $I_L(x - \Delta x(x, y)/2, y) = I(x, y)$
+   - **Right Eye View**: $I_R(x + \Delta x(x, y)/2, y) = I(x, y)$
+
+3. **Disocclusion Inpainting & Occlusion Reasoning**:
+   When foreground objects shift horizontally, background regions previously hidden behind them become exposed ("holes" / disocclusions).
+   - Forward warping with Z-buffering prioritizes pixels closer to the camera ($D$ is higher).
+   - Occlusion holes are inpainted using directional horizontal edge clamping and Fast Marching Method (Telea / Navier-Stokes inpainting) to eliminate black gaps.
+
+4. **Supported 3D Stereoscopic Output Formats**:
+   - **Half-SBS (Side-by-Side)**: Left view and Right view horizontally scaled to 50% width and concatenated side-by-side: output resolution is $W \times H$. (Compatible with Meta Quest Skybox, Virtual Desktop, 3D TVs).
+   - **Full-SBS**: Full-resolution Left and Right views concatenated horizontally: output resolution is $2W \times H$. (VR headsets and 4K 3D displays).
+   - **Anaglyph Red-Cyan**:
+     Uses the Dubois least-squares photometric matrix to combine Left and Right views into a single standard video stream viewable on ANY standard display with red/cyan 3D glasses:
+     $$\begin{pmatrix} R \\ G \\ B \end{pmatrix} = \begin{pmatrix} 0.456 & 0.500 & 0.176 \\ -0.040 & -0.038 & -0.016 \\ -0.015 & -0.021 & -0.005 \end{pmatrix} \begin{pmatrix} R_L \\ G_L \\ B_L \end{pmatrix} + \begin{pmatrix} -0.043 & -0.088 & -0.002 \\ 0.378 & 0.734 & -0.018 \\ -0.072 & -0.113 & 1.226 \end{pmatrix} \begin{pmatrix} R_R \\ G_R \\ B_R \end{pmatrix}$$
+     Also supports Half-Color and Dubois-Optimized modes for reduced retinal rivalry.
+   - **Over-Under (Top-Bottom)**: Left eye on top half, Right eye on bottom half: output resolution is $W \times H$ (Half-OU) or $W \times 2H$ (Full-OU).

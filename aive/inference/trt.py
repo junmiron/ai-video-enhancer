@@ -54,14 +54,21 @@ def _create_network(builder, trt):
 def _enable_fp16(config, network, trt):
     """Enable FP16 across TensorRT versions.
 
-    TRT <= 10: BuilderFlag.FP16 (builder picks per-layer). TRT >= 11 removed the
-    flag: set layer precision explicitly; layers that reject it keep default.
+    TRT <= 10: BuilderFlag.FP16 (builder picks per-layer tactics).
+
+    TRT >= 11 removed the flag. Do NOT force ``layer.precision = HALF`` on every
+    layer: an fp16 ONNX export already carries the precision mix we validated
+    (see ``depth/_limbo_export.to_fp16`` which keeps Resize /
+    LayerNormalization / Softmax / Exp and other sensitive ops in fp32), and
+    overriding every layer to HALF silently defeats that blocklist. With the
+    flag gone the builder honours the tensor types in the graph — the same
+    behaviour the fp16-flag builds had.
     """
-    if hasattr(trt, "BuilderFlag"):
-        config.set_flag(trt.BuilderFlag.FP16)  # type: ignore[attr-defined]
+    if hasattr(trt, "BuilderFlag") and hasattr(trt.BuilderFlag, "FP16"):
+        config.set_flag(trt.BuilderFlag.FP16)
     else:
-        # Fallback for older TRT versions
-        pass
+        log.debug("TensorRT %s has no BuilderFlag.FP16; using the graph's own tensor types",
+                  getattr(trt, "__version__", "?"))
     return
 
 
@@ -78,17 +85,23 @@ def _routed_logger(trt):
     """
 
     class _Routed(trt.ILogger):
-        def on_message(self, severity, *args):  # noqa: A003 - TRT's own parameter name
-            msg = str(args[-1]) if args else ""
+        def __init__(self):
+            super().__init__()
+
+        def log(self, severity, msg):  # C++ ILogger::log(Severity, const char*)
             name = getattr(severity, "name", None) or str(severity).upper()
-            if name in ("INTERNAL_ERROR", "ERROR"):
+            if "INTERNAL_ERROR" in name or "ERROR" in name:
                 log.error("TensorRT: %s", msg)
-            elif name == "WARNING":
+            elif "WARNING" in name:
                 log.warning("TensorRT: %s", msg)
-            elif name == "INFO":
+            elif "INFO" in name:
                 log.info("TensorRT: %s", msg)
             else:  # VERBOSE and anything unknown
                 log.debug("TensorRT: %s", msg)
+
+        def on_message(self, severity, *args):  # legacy fallback
+            msg = str(args[-1]) if args else ""
+            self.log(severity, msg)
 
     return _Routed()
 

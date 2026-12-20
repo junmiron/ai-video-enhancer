@@ -23,7 +23,7 @@ class _FakeSRRunner:
 
     calls: list[tuple[int, int]] = []  # class-level so tests can inspect the chain order
 
-    def __init__(self, weights_path, width, height, model_name=None, use_trt=True):
+    def __init__(self, weights_path, width, height, model_name=None, use_trt=True, backend="auto"):
         self.width = width
         self.height = height
         self.scale = 2
@@ -153,3 +153,88 @@ def test_runner_cache_reused_across_frames(monkeypatch):
     assert len(out) == 3 and all(o.shape == (96, 128, 3) for o in out)
     # Two runners built once total (not per frame).
     assert _FakeSRRunner.calls == [(32, 24), (64, 48)]
+
+
+def test_pipeline_config_sr_passes_propagation():
+    from aive.config import Settings
+    from aive.core.orchestrator import PipelineConfig, build_stage_chain
+    import dataclasses
+
+    s = Settings(
+        sr_enabled=True,
+        sr_passes=[
+            {"model": "span_v2", "scale": 2},
+            {"model": "hat_x4", "scale": 2},
+        ],
+    )
+    cfg = PipelineConfig.from_settings(s)
+    assert len(cfg.sr_passes) == 2
+    assert cfg.sr_passes[0]["model"] == "span_v2"
+    assert cfg.sr_passes[1]["model"] == "hat_x4"
+
+    # Test serialization / deserialization as worker does
+    allowed = {f.name for f in dataclasses.fields(PipelineConfig)}
+    cfg_dict = {k: v for k, v in dataclasses.asdict(cfg).items() if k in allowed}
+    cfg_rebuilt = PipelineConfig(**cfg_dict)
+    assert len(cfg_rebuilt.sr_passes) == 2
+
+    # Check upscale_config
+    up_cfg = cfg_rebuilt.upscale_config()
+    assert up_cfg is not None
+    assert len(up_cfg.passes) == 2
+    assert up_cfg.passes[0].model == "span_v2"
+    assert up_cfg.passes[0].scale == 2
+    assert up_cfg.passes[1].model == "hat_x4"
+    assert up_cfg.passes[1].scale == 2
+
+    # Build stage chain and verify compound output dims
+    stages = build_stage_chain(cfg_rebuilt)
+    sr_stage = next(st for st in stages if getattr(st, "name", "") == "upscale")
+    ctx = _ctx(width=320, height=240)
+    out_w, out_h = sr_stage.output_dims(ctx)
+    assert (out_w, out_h) == (1280, 960)
+
+
+
+def test_inference_backend_propagates_to_default_pass():
+    """The global inference_backend setting must reach the single default SR pass."""
+    from aive.core.orchestrator import PipelineConfig
+
+    cfg = PipelineConfig(sr_enabled=True, sr_model="span_v2", sr_scale=2, inference_backend="onnx")
+    up = cfg.upscale_config()
+    assert up is not None and up.passes == []  # no explicit passes -> single-pass default
+
+    passes = UpscaleStage(up)._get_configured_passes()
+    assert len(passes) == 1
+    assert passes[0].model == "span_v2" and passes[0].scale == 2
+    assert passes[0].backend == "onnx", "global inference_backend must reach the default pass"
+
+
+def test_multipass_spools_between_passes_and_releases_runners(monkeypatch):
+    """Multi-pass SR: pass 1's frames go through a disk spool (bounded RAM), pass 1's
+    runners are released before pass 2 loads, and the spool is cleaned up."""
+    from aive.config import workspaces_dir
+    from aive.stages.upscale.stage import SRPassConfig, UpscaleConfig
+
+    _FakeSRRunner.calls = []
+    _make_stage(monkeypatch, "shufflecugan_x2", scale=2)  # patch SRRunner + registry/downloader
+    cfg = UpscaleConfig(
+        enabled=True,
+        passes=[
+            SRPassConfig(model="shufflecugan_x2", scale=2),
+            SRPassConfig(model="shufflecugan_x2", scale=2),
+        ],
+    )
+    stage = UpscaleStage(cfg)
+
+    rng = np.random.default_rng(11)
+    frames = [rng.integers(0, 256, size=(24, 32, 3)).astype(np.uint8) for _ in range(3)]
+    out = list(stage.process(iter(frames), _ctx(width=32, height=24)))
+    assert len(out) == 3 and all(o.shape == (96, 128, 3) for o in out)
+    # pass 1 ran at 32x24, pass 2 at 64x48 — each runner built once
+    assert _FakeSRRunner.calls == [(32, 24), (64, 48)]
+    # pass-1 runners were released before pass 2 loaded: only pass-2's runner remains
+    assert set(stage._runners.keys()) == {("shufflecugan_x2", 64, 48)}
+    spool_dir = workspaces_dir() / "spool"
+    leftovers = list(spool_dir.glob("upscale_pass_*.raw")) if spool_dir.exists() else []
+    assert leftovers == []

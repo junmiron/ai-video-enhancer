@@ -45,6 +45,7 @@ class InterpolateConfig:
     target_fps: float | None = None  # e.g. 60.0 — wins over multiplier when set
     multiplier: int | None = None  # e.g. 2, 3, 4
     dedup_threshold: float = 0.0  # mean abs diff (0..1); 0 disables de-duplication
+    backend: str = "auto"  # auto | tensorrt | cuda | onnx | vulkan
 
     def ratio(self, source_fps: float) -> tuple[int, int]:
         """(factor_num, factor_den) for gap_plan given the source fps."""
@@ -70,6 +71,7 @@ class RIFERunner:
         height: int,
         use_trt: bool = True,
         variant: str = "rife_425",
+        backend: str = "auto",
     ):
         import torch
 
@@ -78,6 +80,7 @@ class RIFERunner:
         self.variant = variant
         self.torch = torch
         self.width, self.height = width, height
+        self.backend = backend
         self.pw = math.ceil(width / self.PAD_MOD) * self.PAD_MOD
         self.ph = math.ceil(height / self.PAD_MOD) * self.PAD_MOD
         # TAS: UHD + fp16 flickers -> fp32 above 1080p sources.
@@ -86,19 +89,30 @@ class RIFERunner:
 
         self._trt_runner = None
         self._torch_model = None
-        if use_trt:
+        self._vulkan_runner = None
+
+        if backend == "vulkan":
+            try:
+                from ...inference.backend import VulkanRIFERunner
+                self._vulkan_runner = VulkanRIFERunner(model_version="rife-v4.25")
+                log.info("RIFE Vulkan runner ready (%s)", self.variant)
+            except Exception as exc:
+                log.warning("Vulkan RIFE unavailable (%s); falling back to PyTorch-CUDA.", exc)
+
+        if self._vulkan_runner is None and (backend == "tensorrt" or (backend == "auto" and use_trt)):
             try:
                 self._build_trt(weights_path)
             except Exception as exc:  # pragma: no cover - TRT build edge cases
                 log.warning("TRT engine unavailable for RIFE (%s); falling back to PyTorch-CUDA.", exc)
-        if self._trt_runner is None:
+
+        if self._vulkan_runner is None and self._trt_runner is None:
             dtype = torch.float32 if self.uhd else torch.float16
             self._torch_model = load_rife(self.variant, weights_path, device="cuda", dtype=dtype).eval()
 
     def unload(self) -> None:  # noqa - cleanup must never fail a job.
         """Move the model off GPU and drop references so VRAM can be reused by later stages."""
-        for name in ("_trt_runner", "_torch_model"):
-            obj = getattr(self, name)
+        for name in ("_trt_runner", "_torch_model", "_vulkan_runner"):
+            obj = getattr(self, name, None)
             if obj is not None:
                 try:  # noqa
                     if hasattr(obj, "unload"):   # TrtRunner defines its own.
@@ -141,6 +155,8 @@ class RIFERunner:
 
     def __call__(self, img0: np.ndarray, img1: np.ndarray, t: float) -> np.ndarray:
         """Interpolate one frame between HWC uint8 frames at timestep t in (0,1)."""
+        if self._vulkan_runner is not None:
+            return self._vulkan_runner.infer(img0, img1, t)
         if self._trt_runner is not None:
             out = self._run_trt(img0, img1, t)
         else:
@@ -188,7 +204,7 @@ def load_state(weights_path: Path, model) -> None:
     apply_rife_state(model, load_rife_state_dict(weights_path))
 
 
-def build_fi_runner(model_name: str, weights_path, width: int, height: int):
+def build_fi_runner(model_name: str, weights_path, width: int, height: int, backend: str = "auto"):
     """Runner-builder registry keyed by manifest model name (M2.x).
 
     Each builder returns an object with the ``runner(img0, img1, t) -> HWC
@@ -197,7 +213,7 @@ def build_fi_runner(model_name: str, weights_path, width: int, height: int):
     for multi-file bundles (GMFSS).
     """
     if model_name in RIFE_VARIANTS:
-        return RIFERunner(weights_path, width, height, variant=model_name)
+        return RIFERunner(weights_path, width, height, variant=model_name, backend=backend)
     if model_name == "gmfss":
         from .gmfss_model import GMFSSRunner
 
@@ -214,7 +230,11 @@ def build_fi_runner(model_name: str, weights_path, width: int, height: int):
         from .ema_vfi_model import EMAVFIRunner
 
         return EMAVFIRunner(weights_path, width, height)
-    known = ", ".join(sorted(RIFE_VARIANTS + ("gmfss", "m2m", "amt_s", "amt_l", "ema_vfi")))
+    if model_name == "film":
+        from .film_model import FILMRunner
+
+        return FILMRunner(weights_path, width, height)
+    known = ", ".join(sorted(RIFE_VARIANTS + ("gmfss", "m2m", "amt_s", "amt_l", "ema_vfi", "film")))
     raise ValueError(
         f"Model '{model_name}' has no frame-interpolation adapter yet. "
         f"Available: {known}."
@@ -333,7 +353,8 @@ class InterpolateStage:
             ow, oh = self._runner_dims
             log.warning("InterpolateStage: input resolution changed %dx%d -> %dx%d; rebuilding runner",
                         ow, oh, w, h)
-        self._runner = build_fi_runner(self.cfg.model, weights, w, h)
+        backend = getattr(self.cfg, "backend", "auto")
+        self._runner = build_fi_runner(self.cfg.model, weights, w, h, backend=backend)
         self._runner_dims = (w, h)
 
 

@@ -111,13 +111,28 @@ class SettingsPage(QWidget):
         row1 = QHBoxLayout()
         row1.addWidget(self.sr_cb)
         row1.addStretch(1)
-        lay.addLayout(row1)
+        gl.addLayout(row1)
+
         row2 = QHBoxLayout()
-        row2.addWidget(QLabel("Model:"))
+        row2.addWidget(QLabel("Pass 1 Model:"))
         row2.addWidget(self.sr_combo, 1)
         row2.addWidget(QLabel("Scale:"))
         row2.addWidget(self.scale_combo)
         gl.addLayout(row2)
+
+        # Multi-pass stage (e.g. Pass 1: Real-ESRGAN, Pass 2: SeedVR)
+        self.sr_pass2_cb = QCheckBox("Enable second pass (Multi-Pass Staging)")
+        gl.addWidget(self.sr_pass2_cb)
+        row3 = QHBoxLayout()
+        row3.addWidget(QLabel("Pass 2 Model:"))
+        self.sr_pass2_combo = QComboBox()
+        row3.addWidget(self.sr_pass2_combo, 1)
+        row3.addWidget(QLabel("Scale:"))
+        self.scale_pass2_combo = QComboBox()
+        for s in (2, 3, 4):
+            self.scale_pass2_combo.addItem(f"{s}×", s)
+        row3.addWidget(self.scale_pass2_combo)
+        gl.addLayout(row3)
         lay.addWidget(g)
 
         # -- Frame interpolation ----------------------------------------------
@@ -247,6 +262,34 @@ class SettingsPage(QWidget):
         gl.addLayout(ws_r2)
         lay.addWidget(g)
 
+        # -- Face restoration -------------------------------------------------
+        g, gl = _group("Face restoration & enhancement")
+        self.face_cb = QCheckBox("Enable AI face restoration (CodeFormer / GFPGAN v1.4)")
+        face_r1 = QHBoxLayout()
+        face_r1.addWidget(self.face_cb)
+        face_r1.addStretch(1)
+        gl.addLayout(face_r1)
+
+        face_r2 = QHBoxLayout()
+        face_r2.addWidget(QLabel("Model:"))
+        self.face_model_combo = QComboBox()
+        self.face_model_combo.addItem("CodeFormer (Discrete Codebook Lookup, NeurIPS 2022)", "codeformer")
+        self.face_model_combo.addItem("GFPGAN v1.4 (StyleGAN2 Facial Prior, CVPR 2021)", "gfp_transformer")
+        face_r2.addWidget(self.face_model_combo, 1)
+
+        face_r2.addWidget(QLabel("Restoration strength:"))
+        self.face_fidelity_spin = QDoubleSpinBox()
+        self.face_fidelity_spin.setRange(0.1, 1.0)
+        self.face_fidelity_spin.setSingleStep(0.05)
+        self.face_fidelity_spin.setValue(0.90)
+        self.face_fidelity_spin.setToolTip(
+            "How strongly the restored face replaces the original.\n"
+            "1.0 = full model output; lower values blend back toward the input face."
+        )
+        face_r2.addWidget(self.face_fidelity_spin)
+        gl.addLayout(face_r2)
+        lay.addWidget(g)
+
         # -- Depth map & 2D-to-3D Stereoscopy -----------------------------------
         g, gl = _group("Depth map & 2D-to-3D Stereoscopy")
         self.depth_cb = QCheckBox("Generate depth map alongside the enhanced video")
@@ -347,6 +390,28 @@ class SettingsPage(QWidget):
         gl.addWidget(self.order_combo)
         lay.addWidget(g)
 
+        # -- Acceleration Backend ---------------------------------------------
+        g_acc, gl_acc = _group("Hardware Acceleration & Inference Backend")
+        brow_acc = QHBoxLayout()
+        brow_acc.addWidget(QLabel("Inference Engine:"))
+        self.backend_combo = QComboBox()
+        self.backend_combo.addItem("Auto (TensorRT > CUDA fallback)", "auto")
+        self.backend_combo.addItem("TensorRT (Fastest on NVIDIA RTX)", "tensorrt")
+        self.backend_combo.addItem("PyTorch CUDA (Universal GPU)", "cuda")
+        self.backend_combo.addItem("ONNX Runtime (DirectML / CPU)", "onnx")
+        self.backend_combo.addItem("Vulkan / NCNN (Cross-vendor)", "vulkan")
+        self.backend_combo.setToolTip(
+            "Select hardware acceleration backend:\n"
+            "• Auto: Best available (TensorRT with automatic CUDA fallback)\n"
+            "• TensorRT: Maximum FPS via INT8/FP16 TensorRT engine\n"
+            "• PyTorch CUDA: Standard high-compatibility CUDA inference\n"
+            "• ONNX Runtime: Microsoft DirectML / ONNX engine\n"
+            "• Vulkan: Khronos Vulkan / NCNN acceleration"
+        )
+        brow_acc.addWidget(self.backend_combo, 1)
+        gl_acc.addLayout(brow_acc)
+        lay.addWidget(g_acc)
+
         # -- About / updates ---------------------------------------------------
         g, gl = _group("About")
         ver = QLabel(f"{APP_DISPLAY} v{APP_VERSION}")
@@ -368,28 +433,33 @@ class SettingsPage(QWidget):
 
         # -- model lists (registry is pure JSON — populate synchronously) --------
         self._fill_model_combo(self.sr_combo, "sr")
+        self._fill_model_combo(self.sr_pass2_combo, "sr")
         self._fill_model_combo(self.fi_model_combo, "fi")
         self._fill_model_combo(self.depth_combo, "depth")
 
         # -- wiring -----------------------------------------------------------------
         self.preset_combo.currentIndexChanged.connect(self._on_preset)
+        self.sr_combo.currentIndexChanged.connect(lambda: self._sync_sr_scales(self.sr_combo, self.scale_combo))
+        self.sr_pass2_combo.currentIndexChanged.connect(lambda: self._sync_sr_scales(self.sr_pass2_combo, self.scale_pass2_combo))
+        self.sr_pass2_cb.toggled.connect(lambda: self._sync_pass2_state())
         self.fi_mode_combo.currentIndexChanged.connect(lambda: self._sync_fi())
         self.fi_model_combo.currentIndexChanged.connect(lambda: self._sync_quality())
         for w in (
-            self.sr_combo, self.scale_combo, self.fps_combo, self.mult_combo,
+            self.sr_combo, self.scale_combo, self.sr_pass2_combo, self.scale_pass2_combo,
+            self.fps_combo, self.mult_combo,
             # fi_model_combo must fire on_settings_changed too so a model pick
             # (e.g. gmfss / m2m) persists immediately instead of being silently
             # dropped when the user never touches another control.
             self.fi_model_combo, self.quality_combo, self.depth_combo,
             self.depth_out_combo, self.container_combo, self.codec_combo,
-            self.order_combo,
+            self.order_combo, self.backend_combo,
             self.ws_aspect_combo, self.ws_mode_combo, self.stereo_format_combo,
         ):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
         for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin):
             w.valueChanged.connect(self._on_change)
         for w in (
-            self.sr_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
+            self.sr_cb, self.sr_pass2_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
             self.ws_cb, self.depth_cb, self.stereo_cb, self.audio_cb, self.scene_cb, self.keep_cb,
         ):
             w.toggled.connect(self._on_change)
@@ -418,6 +488,13 @@ class SettingsPage(QWidget):
                 tip.append("Experimental")
             if m.notes:
                 tip.append(m.notes)
+            if getattr(m, "backends", None):
+                b_avail = []
+                for b_name in ("tensorrt", "cuda", "onnx", "vulkan"):
+                    if m.backends.get(b_name):
+                        b_avail.append(b_name.upper() if b_name in ("cuda", "onnx") else b_name.capitalize())
+                if b_avail:
+                    tip.append(f"Accelerations: {', '.join(b_avail)}")
             combo.setItemData(idx, "\n".join(tip), Qt.ItemDataRole.ToolTipRole)
 
     def refresh_models(self, rows: list[dict]) -> None:
@@ -432,13 +509,42 @@ class SettingsPage(QWidget):
                     combo.setItemText(i, f"{cur}{suffix}")
 
     @staticmethod
-    def _set_combo_by_data(combo: QComboBox, value) -> None:
+    def _set_combo_by_data(combo: QComboBox, value) -> bool:
         for i in range(combo.count()):
             if combo.itemData(i) == value:
                 combo.setCurrentIndex(i)
-                return
+                return True
+        return False
 
     # -- sync helpers -----------------------------------------------------------
+
+    def _sync_pass2_state(self) -> None:
+        p2_active = self.sr_pass2_cb.isChecked()
+        self.sr_pass2_combo.setEnabled(p2_active)
+        self.scale_pass2_combo.setEnabled(p2_active)
+        if p2_active:
+            self._sync_sr_scales(self.sr_pass2_combo, self.scale_pass2_combo)
+
+    def _sync_sr_scales(self, model_combo: QComboBox, scale_combo: QComboBox) -> None:
+        """Grey out scales > 2x for models that do not allow more than 2x."""
+        from ...stages.upscale.sr_model import SPECS
+        model_name = model_combo.currentData()
+        spec = SPECS.get(model_name)
+        max_scale = getattr(spec, "max_scale", 4) if spec else 4
+
+        cur_scale = scale_combo.currentData()
+        for idx in range(scale_combo.count()):
+            s_val = int(scale_combo.itemData(idx))
+            item = scale_combo.model().item(idx) if hasattr(scale_combo.model(), "item") else None
+            # Disable item in dropdown if s_val > max_scale
+            allowed = s_val <= max_scale
+            if item is not None:
+                item.setEnabled(allowed)
+                if not allowed:
+                    item.setToolTip(f"{model_name} natively supports up to {max_scale}×")
+
+        if cur_scale and int(cur_scale) > max_scale:
+            self._set_combo_by_data(scale_combo, max_scale)
 
     def _sync_fi(self) -> None:
         is_fps = self.fi_mode_combo.currentData() == "fps"
@@ -473,6 +579,21 @@ class SettingsPage(QWidget):
             for i in range(self.scale_combo.count()):
                 if int(self.scale_combo.itemData(i)) == (int(s.sr_scale) if s.sr_scale else 2):
                     self.scale_combo.setCurrentIndex(i)
+            self._sync_sr_scales(self.sr_combo, self.scale_combo)
+
+            # Pass 2 configuration
+            passes = getattr(s, "sr_passes", []) or []
+            if len(passes) >= 2:
+                self.sr_pass2_cb.setChecked(True)
+                p2 = passes[1]
+                self._set_combo_by_data(self.sr_pass2_combo, p2.get("model", "seedvr_anime"))
+                p2_scale = p2.get("scale", 2) or 2
+                for i in range(self.scale_pass2_combo.count()):
+                    if int(self.scale_pass2_combo.itemData(i)) == int(p2_scale):
+                        self.scale_pass2_combo.setCurrentIndex(i)
+            else:
+                self.sr_pass2_cb.setChecked(False)
+            self._sync_pass2_state()
 
             self.fi_cb.setChecked(bool(s.fi_enabled))
             self._set_combo_by_data(self.fi_model_combo, s.fi_model)
@@ -515,6 +636,12 @@ class SettingsPage(QWidget):
             self._set_combo_by_data(self.ws_aspect_combo, getattr(s, "widescreen_target_aspect", "16:9"))
             self._set_combo_by_data(self.ws_mode_combo, getattr(s, "widescreen_mode", "anamorphic_smart"))
 
+            self.face_cb.setChecked(bool(getattr(s, "face_enabled", False)))
+            # Unknown/removed model names (e.g. from an older settings file) fall back to the default.
+            if not self._set_combo_by_data(self.face_model_combo, getattr(s, "face_model", "codeformer")):
+                self.face_model_combo.setCurrentIndex(0)
+            self.face_fidelity_spin.setValue(float(getattr(s, "face_fidelity", 0.90)))
+
             self.stereo_cb.setChecked(bool(getattr(s, "stereo_enabled", False)))
             self._set_combo_by_data(self.stereo_format_combo, getattr(s, "stereo_format", "half_sbs"))
             self.stereo_sep_spin.setValue(float(getattr(s, "stereo_separation", 0.02)))
@@ -527,6 +654,7 @@ class SettingsPage(QWidget):
             self.scene_cb.setChecked(bool(s.scene_split))
             self.keep_cb.setChecked(bool(s.keep_workspace))
             self._set_combo_by_data(self.order_combo, getattr(s, "stage_order", "fi_first"))
+            self._set_combo_by_data(self.backend_combo, getattr(s, "inference_backend", "auto"))
 
             self._sync_fi()
             self._sync_quality()
@@ -560,6 +688,16 @@ class SettingsPage(QWidget):
             "sr_enabled": bool(self.sr_cb.isChecked()),
             "sr_model": self.sr_combo.currentData(),
             "sr_scale": int(self.scale_combo.currentData()),
+            "sr_passes": (
+                [
+                    {"model": self.sr_combo.currentData(), "scale": int(self.scale_combo.currentData())},
+                    {"model": self.sr_pass2_combo.currentData(), "scale": int(self.scale_pass2_combo.currentData())},
+                ]
+                if self.sr_pass2_cb.isChecked()
+                else [
+                    {"model": self.sr_combo.currentData(), "scale": int(self.scale_combo.currentData())}
+                ]
+            ),
             "qa_enabled": bool(self.qa_cb.isChecked()),
             "qa_mode": (
                 "auto" if self.mode_auto.isChecked()
@@ -576,10 +714,14 @@ class SettingsPage(QWidget):
             "widescreen_enabled": bool(self.ws_cb.isChecked()),
             "widescreen_target_aspect": self.ws_aspect_combo.currentData(),
             "widescreen_mode": self.ws_mode_combo.currentData(),
+            "face_enabled": bool(self.face_cb.isChecked()),
+            "face_model": self.face_model_combo.currentData(),
+            "face_fidelity": float(self.face_fidelity_spin.value()),
             "stereo_enabled": bool(self.stereo_cb.isChecked()),
             "stereo_format": self.stereo_format_combo.currentData(),
             "stereo_separation": float(self.stereo_sep_spin.value()),
             "stereo_convergence": float(self.stereo_conv_spin.value()),
+            "inference_backend": self.backend_combo.currentData() or "auto",
         }
 
     # -- source info / estimate ------------------------------------------------------
