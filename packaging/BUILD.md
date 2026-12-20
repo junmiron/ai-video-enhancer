@@ -68,6 +68,9 @@ _internal\
   setup.log           provisioning log
 ```
 
+- **Self-healing on upgrade**: `_internal\app\` carries `.app_zip_sha256`; running a newer
+  launcher exe re-extracts only the app source (wheels/models untouched). The wheel set is
+  keyed by `.aive_wheel_set = <set>|<lock sha256>`, so edited lock files reinstall exactly.
 - **Repair**: delete `_internal\` or run `ai-video-enhancer.exe --repair` (keeps the
   portable python + uv cache; re-installs venv/app from the local uv cache in seconds).
 - **Automation**: `ai-video-enhancer.exe --setup-only [--lock cpu] [--runtime-dir D:\x]` provisions

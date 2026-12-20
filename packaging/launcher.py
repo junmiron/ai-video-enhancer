@@ -249,6 +249,37 @@ def read_stamp(internal: Path) -> dict | None:
         return None
 
 
+def sha256_file(path: Path) -> str:
+    """Hex sha256 of a file (used to decide whether embedded payloads changed)."""
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _stamp_value(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def app_source_stale(internal: Path) -> bool:
+    """True when the embedded app source differs from what ``_internal/app`` holds.
+
+    Makes a new launcher exe refresh only the app layer (source + manifest) on the
+    next launch: wheels and models stay untouched.
+    """
+    try:
+        want = sha256_file(resource_path("app.zip"))
+    except Exception:  # noqa: BLE001 - no app.zip (dev run): nothing to compare
+        return False
+    return _stamp_value(paths(internal)["app"] / ".app_zip_sha256") != want
+
+
 def purge(internal: Path) -> None:
     """Drop the venv, app and stamp (keeps the portable python, uv and the uv cache)."""
     p = paths(internal)
@@ -334,10 +365,11 @@ def provision(
     # -- 5. wheels -------------------------------------------------------------------
     pkg_dir = p["venv"] / "Lib" / "site-packages"
     marker = pkg_dir / ".aive_wheel_set"
-    want_marker = f"{lock_set}|{APP_VERSION}"
-    have = marker.read_text(encoding="utf-8").strip() if marker.exists() else ""
+    lock_name = LOCK_FILES[lock_set]
+    lock_path = resource_path(lock_name)
+    want_marker = f"{lock_set}|{sha256_file(lock_path)}"
+    have = _stamp_value(marker)
     if force or have != want_marker:
-        lock_name = LOCK_FILES[lock_set]
         index = CUDA_INDEX if lock_set == "cu132" else CPU_INDEX
         st("Installing Python packages (first run downloads several GB)…")
         rc, tail = _run(
@@ -347,7 +379,7 @@ def provision(
                 "--index-strategy", "unsafe-best-match",
                 "--index-url", index,
                 "--extra-index-url", PYPI_INDEX,
-                "-r", resource_path(lock_name),
+                "-r", lock_path,
             ],
             env, log, cwd=p["internal"],
         )
@@ -356,13 +388,17 @@ def provision(
         marker.write_text(want_marker + "\n", encoding="utf-8")
         log(f"installed wheel set {lock_set}")
 
-    # -- 6. app source ---------------------------------------------------------------
-    if force or not (p["app"] / "run_gui.py").exists():
+    # -- 6. app source (re-extracted whenever the embedded app.zip changes) -----------
+    app_zip = resource_path("app.zip")
+    app_stamp = p["app"] / ".app_zip_sha256"
+    want_app = sha256_file(app_zip)
+    if force or not (p["app"] / "run_gui.py").exists() or _stamp_value(app_stamp) != want_app:
         st("Unpacking the app…")
         if p["app"].exists():
             shutil.rmtree(p["app"], ignore_errors=True)
-        with zipfile.ZipFile(resource_path("app.zip")) as zf:
+        with zipfile.ZipFile(app_zip) as zf:
             zf.extractall(p["app"])
+        app_stamp.write_text(want_app + "\n", encoding="utf-8")
 
     # -- 7. verify -------------------------------------------------------------------
     st("Verifying the installation…")
@@ -614,7 +650,14 @@ def main(argv: list[str] | None = None) -> int:
         log("OK: " + json.dumps(stamp))
         return 0
 
-    if read_stamp(internal) is not None:
+    if read_stamp(internal) is not None and not args.repair:
+        if app_source_stale(internal):
+            # A newer launcher carries a newer app source: refresh _internal\app
+            # (fast: wheels are skipped) and then start the app.
+            if args.no_launch:
+                provision(internal, lock=args.lock, log=_make_file_logger(paths(internal)["log"], echo=_print))
+                return 0
+            return run_gui_setup(internal, lock=args.lock, auto_launch=True, force=False)
         return launch_app(internal, first_run=False)
 
     try:

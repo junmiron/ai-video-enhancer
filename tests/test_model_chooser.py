@@ -220,6 +220,25 @@ def test_find_managed_python_only_uses_internal_python(tmp_path):
     assert L.find_managed_python(tmp_path / "python") == str(exe)
 
 
+def test_app_source_stale_detects_changed_app_zip(tmp_path, monkeypatch):
+    """A new launcher exe must refresh _internal\app when its embedded app.zip changed."""
+    L = _load_launcher()
+    internal = tmp_path / "_internal"
+    p = L.paths(internal)
+    p["app"].mkdir(parents=True)
+    res = tmp_path / "res"
+    res.mkdir()
+    app_zip = res / "app.zip"
+    app_zip.write_bytes(b"v1")
+    monkeypatch.setenv("AIVE_LAUNCHER_RES", str(res))
+
+    assert L.app_source_stale(internal) is True  # nothing provisioned yet
+    (p["app"] / ".app_zip_sha256").write_text(L.sha256_file(app_zip) + "\n", encoding="utf-8")
+    assert L.app_source_stale(internal) is False
+    app_zip.write_bytes(b"v2")  # e.g. a newer launcher exe
+    assert L.app_source_stale(internal) is True
+
+
 def test_launcher_resources_and_locks_present():
     L = _load_launcher()
     for name in ("requirements-cu132.lock", "requirements-cpu.lock"):
