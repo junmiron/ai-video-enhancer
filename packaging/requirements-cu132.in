@@ -1,0 +1,2 @@
+-r requirements.in
+tensorrt==11.1.0.106

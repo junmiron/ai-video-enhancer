@@ -34,6 +34,14 @@ def main() -> int:
         if qt_plugins.is_dir():
             os.environ.setdefault("QT_PLUGIN_PATH", str(qt_plugins))
 
+    # --first-run (passed by the launcher right after provisioning): open the
+    # model chooser so the user picks what to download.  Strip it from argv so Qt
+    # never sees an unknown option.
+    first_run = "--first-run" in sys.argv
+    if first_run:
+        sys.argv = [a for a in sys.argv if a != "--first-run"]
+
+    from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
 
     from aive.config import APP_DISPLAY
@@ -47,6 +55,8 @@ def main() -> int:
     apply_theme(app)
     win = MainWindow()
     win.show()
+    if first_run or os.environ.get("AIVE_FIRST_RUN"):
+        QTimer.singleShot(400, win.show_model_chooser)
 
     # Diagnostic (M7 B): AIVE_SMOKE_SHOT=<dir> -> offscreen screenshots of Home and
     # Settings (with the update check exercised), then quit. Used by packaging smoke tests.

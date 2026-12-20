@@ -1,7 +1,7 @@
 # Handoff — AI Video Enhancer (for opencode / Hermes or any next agent)
 
-**Date:** 2026-12-20 · **Repo:** `D:\Code\ai-video-enhancer` · **Branch:** `main` · **Latest commit:** `bdb0f60` (plus the uncommitted widescreen/stereo/Vulkan/docs pass if not yet committed)
-**State in one line:** M0–M12 are code-complete on `main`; the unit suite is **394 passed, 1 failed** — the one failure is
+**Date:** 2026-12-20 · **Repo:** `D:\Code\ai-video-enhancer` · **Branch:** `main` · **Latest commits:** `bdb0f60`, `dcf0283` (+ the launcher/bootstrapper pass)
+**State in one line:** M0–M12 are code-complete on `main`; the unit suite is **407 passed, 1 failed** — the one failure is
 the pre-existing `tests/test_depth_gpu.py::test_streaming_trt_vs_eager_acceptance` (fp16 streaming depth ONNX drifts
 3.85 % against a 2 % bar under TRT 11). `dist/` is stale (built before M11/M12) and not E2E-verified.
 
@@ -52,7 +52,22 @@ Hard user constraints (do not regress):
   + CUDA-OOM retry), `FrameSpool` (replaces per-stage `list()`; last stage streams to the encoder),
   `QAStage.unload()` + `clear_restore_runner_cache()`, TRT ≥ 11 fp16 fix (no per-layer HALF forcing),
   12 WIP test failures fixed, manifest reduced to models with real implementations (32).
-- **Uncommitted (this pass)** — widescreen Mode A rewritten (exact 1:1 centre plateau capped by geometry,
+- **Launcher / first-run setup (v2 distribution)** — `packaging/launcher.py` + `launcher.spec` +
+  `build_launcher.ps1`: one ~28 MB exe (`dist/launcher/ai-video-enhancer.exe`) that provisions
+  `_internal\` next to itself on first run (bundled uv 0.13.7 → portable CPython 3.14 via
+  `uv python install --no-bin` → `uv venv` → hash-pinned wheel set → `app.zip` → import verify) and
+  starts the app with `--first-run`. GPU gate: `nvidia-smi` → `requirements-cu132.lock`
+  (torch 2.12.1+cu132, torchvision, tensorrt 11.1) on driver r580+, **no NVIDIA GPU →
+  `requirements-cpu.lock` with zero CUDA packages**, NVIDIA + old driver → DriverTooOld message
+  (no silent CPU fallback). `--repair`, `--setup-only`, `--lock cpu|cu132`, `--runtime-dir`.
+  App side: `aive/ui/model_chooser.py` (+ `model_chooser_model.py`) "Choose models to download"
+  dialog (packs Animate/Live/Depth & 3D/Face, sizes from manifest `size_bytes` via
+  `tools/fetch_model_sizes.py`, cached state, per-model progress), opened on `--first-run` or
+  Settings → "Download / manage models…"; settings hides TensorRT/ONNX backends + shows a note
+  when the worker reports no CUDA; face controls wired to `settings_changed` (were not).
+  Verified end-to-end on this machine: CPU-lock setup (20 s) and CUDA-lock setup (~2 min, cuda=True,
+  TensorRT 11.1) in scratch dirs, launcher stamp→launch path, offscreen smoke run from the venv.
+- **Widescreen / stereo / Vulkan / docs pass** — widescreen Mode A rewritten (exact 1:1 centre plateau capped by geometry,
   ~33 % of width for 4:3→16:9 with a 4× edge cap; vectorised; `anamorphic_plan()` / `anamorphic_xmap()`),
   Mode C documented honestly (mirror outfill, no optical flow, `mirror_outfill_frame` + compat alias),
   anaglyph channel order fixed (`render_stereo_frame` takes RGB; `depth_pass.render_stereo_bgr()` converts
@@ -62,12 +77,14 @@ Hard user constraints (do not regress):
 
 ## 4. Remaining work
 
-### P1 — Commit the uncommitted pass (if not already) and rebuild the bundle (no VRAM needed)
-```powershell
-cd D:\Code\ai-video-enhancer
-C:\Python314\python.exe -m PyInstaller packaging\aive.spec --noconfirm
-```
-`dist/` on disk predates M11/M12.
+### P1 — Builds / releases
+- **Launcher (primary download)**: `powershell -ExecutionPolicy Bypass -File packaging\build_launcher.ps1`
+  → `dist\launcher\ai-video-enhancer.exe` (~28 MB). Upload that single exe to Releases.
+- **Offline bundle (alternative)**: `packaging\build.ps1` → `dist\ai-video-enhancer\` (rebuild after code changes).
+- `dist\launcher\ai-video-enhancer.exe` on disk is current as of the launcher pass.
+- Not automated yet: shipping app updates as a new `app.zip` swap into `_internal\app\`
+  (currently an update = new launcher exe + `--repair`, or new offline bundle), and a
+  Start-menu/Desktop shortcut (the exe itself is what users double-click).
 
 ### P2 — E2E test (needs free VRAM → user runs it, or agent only after explicit confirmation)
 User's standard test: run the exe with **seedvr_anime x4 + gmfss 60 fps, sr_first** on `G:\AI\OPENING.AVI`
@@ -110,7 +127,11 @@ restoration on a clip with faces, widescreen 4:3→16:9, and stereo anaglyph out
 | `aive/inference/backend.py` | TorchRunner + ONNXRunner (no Vulkan runner — see docstring) |
 | `aive/models/{registry,downloader}.py` | Model registry + HF downloads w/ sha256 verify & resume |
 | `assets/models/manifest.json` | All 32 models: URLs, hashes, min VRAM, backends, licenses, notes |
-| `packaging/aive.spec`, `packaging/BUILD.md`, `packaging/build.ps1` | PyInstaller spec + build docs/scripts |
+| `packaging/launcher.py` | Launcher/setup: GPU gate, uv-based provisioning of `_internal\`, Tk setup window, `--repair/--setup-only/--lock/--runtime-dir` |
+| `packaging/launcher.spec`, `packaging/build_launcher.ps1`, `packaging/make_app_zip.py` | Launcher build: embeds uv.exe + app.zip + `requirements-cu132.lock` / `requirements-cpu.lock` (compiled from `requirements*.in` + overrides) |
+| `aive/ui/model_chooser.py`, `aive/ui/model_chooser_model.py` | "Choose models to download" dialog (first run / Settings); pure logic split out for tests |
+| `tools/fetch_model_sizes.py` | Fills manifest `size_bytes` via HEAD requests (re-run after manifest changes) |
+| `packaging/aive.spec`, `packaging/BUILD.md`, `packaging/build.ps1` | Offline PyInstaller onedir bundle spec + build docs/scripts |
 | `docs/design.md`, `docs/plan.md`, `docs/design-v2.md`, `docs/plan-v2.md`, `docs/specs.md` | Design, milestone plan, M11/M12 specs + remediation log |
 | `docs/user-guide.md`, `docs/licenses.md`, `docs/seedvr2.md`, `docs/benchmarks.md` | User guide, license audit, SeedVR deep-dive, benchmarks |
 
@@ -118,6 +139,10 @@ restoration on a clip with faces, widescreen 4:3→16:9, and stereo anaglyph out
 - **FILM is in the product again** (user decision: "keep FILM but make sure it could work on 32gb of vram").
   It runs the official TorchScript checkpoint on CUDA/fp16 (no TensorRT). Note: `torch.jit.load` emits a
   Python-3.14 deprecation warning; if a future torch build drops it, FILM needs a `torch.export`/state-dict variant.
+- **Distribution = launcher exe + `_internal\` created at first run** (user decision, Dec 2026). The
+  PyInstaller onedir bundle is the offline alternative only. The launcher exe must stay next to
+  `_internal\`; `--repair` rebuilds it. CPU wheel set has no CUDA packages and the app has no
+  working CPU inference path (UI/QA only) — do not "fix" that by installing CUDA on a CPU lock.
 - **No Vulkan backend.** Removed; do not re-add without a binding that accepts an arbitrary timestep.
 - **Widescreen Mode A** cannot keep 60 % of the width 1:1 for 4:3→16:9 — geometry caps the plateau at ~33 %
   with the 4× edge-stretch cap. The UI/logs state the effective percentage.

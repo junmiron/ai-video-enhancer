@@ -1,0 +1,3 @@
+torch==2.12.1+cu132
+torchvision==0.27.1+cu132
+tensorrt==11.1.0.106

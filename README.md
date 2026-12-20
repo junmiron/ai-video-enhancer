@@ -5,7 +5,7 @@ interpolation, and then **automatically detects artifacts introduced by the
 upscale/interpolation and repairs them** — with a friendly UI and a transparent
 artifact report. Personal-use Windows app for NVIDIA GPUs (CUDA + TensorRT).
 
-## Status: v1 beta — M0–M12 code-complete (394 unit tests passing; 1 known GPU depth test failing, see [HANDOFF.md](<HANDOFF.md>))
+## Status: v1 beta — M0–M12 code-complete (407 unit tests passing; 1 known GPU depth test failing, see [HANDOFF.md](<HANDOFF.md>))
 
 | Document | Purpose |
 |---|---|
@@ -73,12 +73,38 @@ output on top.
 
 ## Get it
 
-### Option 1 — release ZIP (no build needed)
+### Option 1 — launcher (recommended, small download)
 
-Download the latest `ai-video-enhancer-<ver>-win-x64.zip` from
-[Releases](https://github.com/junmiron/ai-video-enhancer/releases). GitHub caps
-each release asset at 2 GB, so the archive ships as **split parts** — reassemble
-once, then extract:
+Download `ai-video-enhancer.exe` from
+[Releases](https://github.com/junmiron/ai-video-enhancer/releases) and keep it in a
+folder (e.g. `D:\Apps\ai-video-enhancer\`). Double-click it.
+
+- **First run** opens a setup window that creates `_internal\` next to the exe:
+  portable Python (via bundled uv), the pinned wheel set chosen from an `nvidia-smi`
+  probe — torch 2.12.1+cu132 + TensorRT 11.1 on an NVIDIA GPU with driver r580+, or a
+  **CPU-only set with no CUDA/TensorRT packages at all** when there is no NVIDIA GPU —
+  plus the app source. This downloads several GB once.
+- The app then starts with the **“Choose models to download”** dialog (packs for Anime,
+  Live action, Depth & 3D, Face; sizes and licences shown). *Skip for now* is fine —
+  models download on first use — and the dialog is re-openable from
+  Settings → *Download / manage models…*.
+- **Later runs** start the app straight away. App updates only replace `_internal\app\`.
+- Keep `ai-video-enhancer.exe` and `_internal\` together (move the folder as a unit).
+  `ai-video-enhancer.exe --repair` rebuilds a broken runtime.
+- An NVIDIA GPU with an older driver gets a driver-update message (it never silently
+  installs CPU PyTorch on an NVIDIA machine). Without CUDA the app is UI/QA-only and
+  hides the TensorRT/ONNX backends.
+
+Requirements: Windows 10/11 x64, internet on first run, an NVIDIA GPU with a current
+driver for the AI stages. Models are cached in
+`%LOCALAPPDATA%\ai-video-enhancer\models\`; FFmpeg is taken from PATH or `tools\ffmpeg\`.
+
+### Option 2 — offline bundle (no internet after download)
+
+The classic PyInstaller bundle is still published as
+`ai-video-enhancer-<ver>-win-x64.zip` **split parts** (GitHub caps assets at 2 GB; the
+bundle is ~6 GB). Reassemble once, then extract the whole folder — `ai-video-enhancer.exe`
+alone does not run:
 
 ```bat
 :: Windows cmd (adjust part count to what you downloaded)
@@ -90,12 +116,10 @@ copy /b ai-video-enhancer-0.1.0-win-x64.zip.part01 + ^
 tar -xf ai-video-enhancer-0.1.0-win-x64.zip
 ```
 
-Run `ai-video-enhancer\ai-video-enhancer.exe`. Requirements: Windows 10/11 x64 +
-NVIDIA GPU with a current driver. FFmpeg is bundled inside the folder (no PATH
-setup); model weights download on first use and are cached under
-`%LOCALAPPDATA%\ai-video-enhancer\models\`.
+Run `ai-video-enhancer\ai-video-enhancer.exe`. FFmpeg is bundled inside the folder; model
+weights download on first use.
 
-### Option 2 — build from source
+### Option 3 — build from source
 
 Prerequisites:
 
@@ -111,21 +135,20 @@ cd ai-video-enhancer
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e .                 # numpy, opencv, torch (CUDA), tensorrt, PySide6, ...
-# optional: pip install -e ".[speed]"   # xformers (depth speed-up) + onnxruntime (LIMBO re-export)
+# optional: pip install -e ".[speed]"   # xformers (depth speed-up) + onnxruntime
 
-python run_gui.py                # run from source
+python run_gui.py                # run from source (python run_gui.py --first-run opens the model chooser)
 ```
 
-Build the distributable bundle (~8–15 min; multi-GB output under `dist\`):
+Build the launcher (small single exe) or the offline bundle (~5.9 GB):
 
 ```powershell
-pip install pyinstaller
-powershell -ExecutionPolicy Bypass -File packaging\build.ps1
-.\dist\ai-video-enhancer\ai-video-enhancer.exe
+powershell -ExecutionPolicy Bypass -File packaging\build_launcher.ps1   # -> dist\launcher\ai-video-enhancer.exe
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1            # -> dist\ai-video-enhancer\ (offline)
 ```
 
-See [packaging/BUILD.md](<packaging/BUILD.md>) for the full build matrix
-(onedir bundle, Inno Setup installer, GitHub release ZIP).
+See [packaging/BUILD.md](<packaging/BUILD.md>) for the lock files, runtime layout and
+release packaging.
 
 Model weights download on first use (cached under
 `%LOCALAPPDATA%\ai-video-enhancer\models\`). No video handy? Use *Generate

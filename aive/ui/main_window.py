@@ -90,6 +90,7 @@ class MainWindow(QMainWindow):
         self.client = WorkerClient(on_event=self._bridge.event_received.emit)
         self._worker_ready = False
         self._gpu_ok = False  # set from the worker's ready event (M7 fail-fast)
+        self._model_chooser = None  # ModelChooserDialog while open
 
         # -- layout -------------------------------------------------------------
         central = QWidget()
@@ -135,6 +136,7 @@ class MainWindow(QMainWindow):
 
         self.settings_page.preset_changed.connect(self.on_preset_changed)
         self.settings_page.settings_changed.connect(self.on_settings_changed)
+        self.settings_page.models_requested.connect(self.show_model_chooser)
 
         self.processing_page.pause_clicked.connect(lambda: self.client.pause())
         self.processing_page.resume_clicked.connect(lambda: self.client.resume())
@@ -277,6 +279,27 @@ class MainWindow(QMainWindow):
     def _update_first_run_card(self) -> None:
         self.home_page.set_first_run(bool(self._missing_default_models()))
 
+    def show_model_chooser(self) -> None:
+        """Open the model-download chooser (first run or Settings → "Download / manage models…")."""
+        if self._model_chooser is not None and self._model_chooser.isVisible():
+            self._model_chooser.raise_()
+            self._model_chooser.activateWindow()
+            return
+        from .model_chooser import ModelChooserDialog
+
+        dlg = ModelChooserDialog(parent=self)
+        dlg.download_requested.connect(self._download_models)
+        dlg.finished.connect(lambda _r: setattr(self, "_model_chooser", None))
+        self._model_chooser = dlg
+        dlg.show()
+
+    def _download_models(self, names: list) -> None:
+        names = list(names or [])
+        if not names:
+            return
+        self.client.download(names)
+        self.statusBar().showMessage(f"Downloading {len(names)} model(s)…", 10000)
+
     def get_started(self) -> None:
         names = self._missing_default_models()
         if not names:
@@ -331,6 +354,7 @@ class MainWindow(QMainWindow):
                 self._set_banner(f"{g.get('gpu_name', 'NVIDIA GPU')} — CUDA ready{trt}{vram}")
             else:
                 self._set_banner("No NVIDIA GPU detected — AI models cannot run on this machine.", "warn")
+            self.settings_page.set_cuda_available(self._gpu_ok)
             self.client.list_models()
 
         elif t == "log":
@@ -413,10 +437,15 @@ class MainWindow(QMainWindow):
 
         elif t == "model_download_progress":
             total = max(int(d.get("bytes_total") or 0), 1)
-            self.home_page.set_download_progress(d.get("model"), int(d.get("bytes_done") or 0) / total)
+            frac = int(d.get("bytes_done") or 0) / total
+            self.home_page.set_download_progress(d.get("model"), frac)
+            if self._model_chooser is not None:
+                self._model_chooser.set_progress(d.get("model"), frac)
 
         elif t == "download_done":
             name, ok = d.get("name"), bool(d.get("ok"))
+            if self._model_chooser is not None:
+                self._model_chooser.set_done(name, ok, str(d.get("error", "")))
             if ok:
                 self.statusBar().showMessage(f"Model ready: {name}", 8000)
             else:

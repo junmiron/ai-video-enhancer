@@ -1,67 +1,120 @@
-# Building the Windows package (M7 B)
+# Building the Windows package
 
-Produces two artifacts from a clean checkout on the dev machine:
+Two ways to ship the app. **The launcher is the primary download**; the PyInstaller
+onedir bundle stays as an offline alternative.
 
-| Artifact | Path | What it is |
+| Artifact | Build | Path | Size | What it is |
+|---|---|---|---|---|
+| **Launcher / first-run setup** (recommended) | `build_launcher.ps1` | `dist/launcher/ai-video-enhancer.exe` | ~28 MB, one file | Small exe + Tk setup window. First run creates `_internal\` next to it: portable CPython (uv), hash-pinned wheels (`requirements-cu132.lock` or `requirements-cpu.lock`), the app source; then starts the app with `--first-run` → *Choose models to download* dialog. Later runs start the app directly; `--repair` rebuilds `_internal`. |
+| Offline bundle | `build.ps1` | `dist/ai-video-enhancer/` | ~5.9 GB folder | PyInstaller **onedir**: everything (Python, torch+TensorRT, Qt) inside `_internal\`; `ai-video-enhancer.exe` does not run without the folder next to it. Split ZIP parts for GitHub Releases (<2 GB each). |
+| Installer (offline) | `build.ps1` | `packaging/output/ai-video-enhancer-setup-<ver>.exe` | ~ GBs | Inno Setup wrapper around the offline bundle + FFmpeg. |
+
+## Prerequisites
+
+- Python 3.14 with the project deps installed — `C:\Python314\python.exe` (torch 2.12+cu132, tensorrt 11.1 cu13, PySide6, …)
+- **PyInstaller ≥ 6** — 6.22.3 verified
+- Inno Setup 6 (`build.ps1` installer step only; optional)
+- FFmpeg full build (Gyan) — `build.ps1 -FfmpegDir <bin>` (offline bundle only; the launcher
+  relies on the FFmpeg that the app already finds on PATH or in `tools\ffmpeg\`)
+
+---
+
+## 1. Launcher / first-run setup (primary)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build_launcher.ps1
+```
+
+What it does:
+1. **uv.exe** — fetches `uv 0.13.7` (`uv-x86_64-pc-windows-msvc.zip`, sha256
+   `0cdc5b38…6e021`) into `packaging\build\uv.exe` (skipped if the stamp matches;
+   `-SkipUvDownload` for offline rebuilds).
+2. **app.zip** — `packaging\make_app_zip.py` zips `aive/`, `run_gui.py`, `assets/`
+   (manifest + small detector files; `assets/models/bundled/` is never shipped) → ~0.7 MB.
+3. **PyInstaller onefile** (`packaging\launcher.spec`) embeds Python+Tk, `uv.exe`,
+   `app.zip` and the two lock files → `dist\launcher\ai-video-enhancer.exe` (~28 MB).
+
+### Wheel sets (lock files)
+
+| File | Picked when | Contents |
 |---|---|---|
-| Portable bundle | `dist/ai-video-enhancer/` | PyInstaller **onedir**: `ai-video-enhancer.exe` + `_internal/` (Python, torch+TensorRT, Qt). Runnable as-is if ffmpeg is on PATH. |
-| Installer | `packaging/output/ai-video-enhancer-setup-0.1.0.exe` | Inno Setup installer: bundle **plus** FFmpeg under `<install>\ffmpeg\`, which the app finds automatically in frozen builds (`aive/stages/ingest.py`). |
-| Release ZIP | `dist/ai-video-enhancer-<ver>-win-x64.zip[.partNN]` | The whole bundle (exe + `_internal` + `ffmpeg`) as one logical zip for GitHub Releases; split into <2 GB parts when needed (see below). |
+| `packaging/requirements-cu132.lock` | NVIDIA GPU with driver **r580+** (CUDA 13.x) | torch 2.12.1+cu132, torchvision 0.27.1+cu132, tensorrt 11.1 (+ tensorrt-cu13 libs), onnxruntime, PySide6, opencv, … |
+| `packaging/requirements-cpu.lock` | **no NVIDIA GPU** | torch 2.12.1+cpu, torchvision+cpu, onnxruntime, PySide6, opencv, … — **no CUDA packages at all** (no tensorrt / CUDA wheels / xformers) |
 
-## Prerequisites (dev machine)
+- Compiled from `packaging/requirements.in` (+ `requirements-cu132.in` adds `tensorrt==11.1.0.106`,
+  overrides pin the torch build) with:
+  ```powershell
+  uv pip compile packaging/requirements-cu132.in --python-version 3.14 --python-platform windows `
+      --index-strategy unsafe-best-match `
+      --index-url https://download.pytorch.org/whl/cu132 --extra-index-url https://pypi.org/simple `
+      --override packaging/overrides-cu132.txt -o packaging/requirements-cu132.lock
+  # CPU: --index-url https://download.pytorch.org/whl/cpu ... --override packaging/overrides-cpu.txt
+  ```
+- An NVIDIA GPU whose driver is **older than r580** stops setup with a driver-update
+  message — never a silent CPU fallback. `--lock cpu|cu132` forces a set (testing).
+- The app has no working CPU inference path: without CUDA it shows the
+  "No NVIDIA GPU detected" banner and hides the TensorRT/ONNX backends.
 
-- Python 3.14 with the project deps installed — `C:\Python314\python.exe` on this machine
-  (torch 2.12+cu132, tensorrt 11.1 cu13, PySide6 6.11, opencv-python, scenedetect, …).
-- **PyInstaller ≥ 6** (`pip install pyinstaller`) — 6.22.3 verified.
-- **Inno Setup 6** for the installer: `winget install JRSoftware.InnoSetup`.
-  > Not installed on this machine as of M7 B — the portable bundle still builds fine;
-  > only step 3 is skipped with a warning.
-- FFmpeg full build (Gyan) for bundling — default source path in `build.ps1` points at the
-  WinGet install (`ffmpeg-9.0.1-full_build\bin`). Override with `-FfmpegDir`.
+### Runtime layout (created at first run, next to the exe)
 
-## One-shot build
-
-```powershell
-powershell -ExecutionPolicy Bypass -File packaging\build.ps1
+```
+ai-video-enhancer.exe
+_internal\
+  uv.exe              uv 0.13.7
+  python\             portable CPython 3.14 (uv python install --no-bin 3.14)
+  venv\               uv venv + the pinned wheels (Lib\site-packages\.aive_wheel_set marker)
+  app\                aive/ + run_gui.py + assets/ (from app.zip)
+  stamp.json          lock, torch/tensorrt/python versions, GPU probe, installed_at
+  setup.log           provisioning log
 ```
 
-Useful switches: `-SkipPyInstaller` (reuse existing `dist/`), `-SkipInstaller`,
-`-Python <path>`, `-FfmpegDir <bin-folder>`.
+- **Repair**: delete `_internal\` or run `ai-video-enhancer.exe --repair` (keeps the
+  portable python + uv cache; re-installs venv/app from the local uv cache in seconds).
+- **Automation**: `ai-video-enhancer.exe --setup-only [--lock cpu] [--runtime-dir D:\x]` provisions
+  without a window and exits 0 (ok) / 1 (error) / 2 (driver too old); `--no-launch` keeps the
+  setup window open after success.
+- **App updates** only replace `_internal\app\` (source + manifest) — wheels and models stay.
+- **Environment overrides** (`launcher.py`): `AIVE_LAUNCHER_RES` points at a directory
+  holding `uv.exe` / `app.zip` / locks (used when running `launcher.py` from source).
 
-## Manual steps
+### Tests
+
+- `tests/test_model_chooser.py` — chooser logic + Qt dialog + launcher helpers (GPU gate,
+  stamp, purge, lock contents: CPU lock must contain no CUDA packages).
+- `tools/fetch_model_sizes.py` — refreshes `size_bytes` in the manifest (HEAD requests).
+- End-to-end (manual, see HANDOFF.md): run the exe `--setup-only` in an empty folder, check
+  `_internal\stamp.json`, then start the app from `_internal\venv\Scripts\python.exe`.
+
+---
+
+## 2. Offline bundle (PyInstaller onedir, no internet needed after extraction)
 
 ```powershell
-# 1. PyInstaller onedir bundle (~5–15 min; multi-GB output)
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1     # onedir + installer (if Inno present)
+# or just the bundle:
 C:\Python314\python.exe -m PyInstaller packaging\aive.spec --noconfirm
-
-# 2. Stage FFmpeg for the installer (build.ps1 does this automatically)
-Copy-Item <ffmpeg-bin>\ffmpeg.exe, <ffmpeg-bin>\ffprobe.exe packaging\ffmpeg-bin\
-
-# 3. Installer
-& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\ai-video-enhancer.iss
 ```
 
-## Release ZIP for GitHub
+Useful switches: `-SkipPyInstaller` (reuse existing `dist/`), `-SkipInstaller`, `-Python <path>`,
+`-FfmpegDir <bin-folder>`.
 
-GitHub release assets are capped at **2 GB each**, and this bundle is ~6 GB, so a
-release ships as one logical ZIP split into `.partNN` files. A true single-`.exe`
-portable build is **not possible**: PyInstaller's onefile archive format uses
-32-bit offsets/sizes (~4 GB hard cap) — an onefile spec was attempted in Oct 2026
-and failed with `struct.error: 'I' format requires 0 <= number <= 4294967295`.
-Do not retry it; the split-ZIP release is the shipping format.
+> **The onedir exe cannot run alone.** `ai-video-enhancer.exe` is only the bootloader —
+> Python DLLs, torch/CUDA/TensorRT and Qt live in `_internal\` beside it. Copying the exe
+> by itself fails with a missing `_internal` / python DLL error. Extract the whole folder.
+
+### Release ZIP for GitHub (offline bundle)
+
+GitHub release assets are capped at **2 GB each** and the bundle is ~6 GB, so it ships as
+split `.partNN` files. A true single-`.exe` PyInstaller onefile build of the full app is
+**not possible**: PyInstaller's onefile archive uses 32-bit offsets (~4 GB hard cap) — that
+is exactly why the launcher exists.
 
 ```powershell
-# after a fresh build.ps1 run (which stages FFmpeg into packaging\ffmpeg-bin\):
 powershell -ExecutionPolicy Bypass -File packaging\make_release_zip.ps1 [-Version 0.1.0]
 ```
 
-What it does: 1) copies `ffmpeg.exe`/`ffprobe.exe` into the bundle's `ffmpeg\`
-folder so the release is self-contained (frozen builds find `<exe>\ffmpeg\`),
-2) zips the whole `ai-video-enhancer\` folder with 7-Zip (`-tzip -mx=1`, fast;
-ZIP64 handled automatically for >4 GB), 3) if the zip exceeds ~1.9 GB, splits it
-into ~1.85 GB `.partNN` files and prints the reassemble command.
-
-Users reassemble before extracting (Windows cmd):
+It stages `ffmpeg.exe`/`ffprobe.exe` into the bundle's `ffmpeg\` folder, zips the folder
+with 7-Zip, splits if needed and prints the reassemble command:
 
 ```bat
 copy /b ai-video-enhancer-0.1.0-win-x64.zip.part01 + ^
@@ -70,26 +123,22 @@ copy /b ai-video-enhancer-0.1.0-win-x64.zip.part01 + ^
 tar -xf ai-video-enhancer-0.1.0-win-x64.zip
 ```
 
-Upload the parts as release assets via `gh release create` (see README "Get it").
+## How the app finds its pieces (both layouts)
 
-## How the frozen app finds its pieces
-
-- **Model manifest** — `assets/models/manifest.json` ships inside `_internal/assets/…`;
-  `aive.models.registry.default_manifest_path()` checks `<exe>\assets\…` then
-  `_MEIPASS\assets\…` (onedir: `_MEIPASS == _internal`).
-- **FFmpeg** — PATH first, then `<exe>\ffmpeg\` when frozen (installer layout).
-- **Qt plugins** — bundled under `_internal/PySide6/Qt/plugins`; `run_gui.py` sets
-  `QT_PLUGIN_PATH` before `QApplication` starts.
-- **Model weights** — *not* bundled; downloaded on first use to
-  `%LOCALAPPDATA%\ai-video-enhancer\models\` (see the model cards in Settings).
+- **Model manifest** — `assets/models/manifest.json` ships in the bundle (`_internal\assets\…`)
+  and in `app.zip` → `_internal\app\assets\…`; `aive.models.registry.default_manifest_path()`
+  checks `<exe>\assets\…`, then `_MEIPASS\assets\…`, then the source layout.
+- **FFmpeg** — PATH first, then `<exe>\ffmpeg\` (installer layout).
+- **Qt plugins** — offline bundle: `_internal/PySide6/Qt/plugins` (run_gui.py sets
+  `QT_PLUGIN_PATH` when frozen); launcher layout: plain PySide6 package in the venv.
+- **Model weights** — *never* bundled; chosen in the first-run chooser and downloaded to
+  `%LOCALAPPDATA%\ai-video-enhancer\models\` (sha256-verified, resumable).
 
 ## Notes & known trade-offs
 
-- Bundle size is dominated by torch (~2.8 GB, CUDA DLLs inside `torch/lib`) and TensorRT
-  libs (~2.2 GB) — expected for a self-contained AI app; D: has plenty of room.
-- The Gyan *full* FFmpeg build is ~450 MB for the two exes (all codecs/filters). A leaner
-  GPL build would shrink the installer if size ever matters.
-- No application icon yet — add an `.ico` and set `icon=` in `packaging/aive.spec` +
-  `SetupIconFile`/`UninstallDisplayIcon` in the `.iss`.
-- Inno compresses with LZMA (default level). If installer build time becomes painful,
-  switch to `Compression=lzma2/fast` or `no` in the `.iss`.
+- Offline bundle size is dominated by torch (~2.8 GB, CUDA DLLs inside `torch/lib`) and
+  TensorRT libs (~2.2 GB). The launcher avoids shipping that: it downloads the same wheels
+  from PyPI / download.pytorch.org on first run (uv cache: `%LOCALAPPDATA%\uv\cache`).
+- The launcher exe is unsigned: SmartScreen may show "More info → Run anyway" once.
+- The Gyan *full* FFmpeg build is ~450 MB for the two exes (offline bundle only).
+- No application icon yet — add an `.ico` and set `icon=` in both specs + the `.iss`.

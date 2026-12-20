@@ -32,6 +32,9 @@ assets/models/face/
 # staged FFmpeg binaries (build artifact; re-staged by packaging/build.ps1)
 packaging/ffmpeg-bin/
 
+# launcher build staging: uv.exe, app.zip, PyInstaller work dir (rebuilt by build_launcher.ps1)
+packaging/build/
+
 # session scratchpad (temporary scripts/logs) and release zips (generated artifacts)
 scratchpad/
 ai-video-enhancer-release.zip

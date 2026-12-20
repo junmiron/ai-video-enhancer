@@ -1,0 +1,22 @@
+# Base runtime dependencies of AI Video Enhancer (mirrors pyproject.toml plus the
+# vendor-only imports). Compiled into the two shipped lock files:
+#   packaging/requirements-cu132.lock  (NVIDIA: torch+cu132, torchvision+cu132, tensorrt)
+#   packaging/requirements-cpu.lock    (no CUDA: torch+cpu only — no tensorrt, no CUDA wheels)
+# by packaging/build_launcher.ps1; the launcher installs exactly one of them.
+numpy
+opencv-python
+torch
+torchvision
+onnx
+scenedetect
+PySide6
+pillow
+einops
+timm
+safetensors
+omegaconf
+diffusers>=0.33,<0.34
+rotary-embedding-torch==0.5.3
+onnxruntime
+requests
+tqdm

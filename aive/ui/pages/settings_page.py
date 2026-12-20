@@ -71,6 +71,7 @@ class _UpdateChecker(QThread):
 class SettingsPage(QWidget):
     settings_changed = Signal()   # any control changed (main window collects + saves)
     preset_changed = Signal(str)  # preset combo picked a different key
+    models_requested = Signal()   # "Download / manage models…" button
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -409,17 +410,32 @@ class SettingsPage(QWidget):
         )
         brow_acc.addWidget(self.backend_combo, 1)
         gl_acc.addLayout(brow_acc)
+        self.gpu_note = QLabel(
+            "No NVIDIA GPU detected — AI stages (upscale, interpolation, depth, face) need an NVIDIA GPU. "
+            "TensorRT / ONNX / CUDA backends are hidden on this machine."
+        )
+        self.gpu_note.setWordWrap(True)
+        self.gpu_note.setProperty("role", "dim")
+        self.gpu_note.setVisible(False)
+        gl_acc.addWidget(self.gpu_note)
         lay.addWidget(g_acc)
 
         # -- About / updates ---------------------------------------------------
         g, gl = _group("About")
         ver = QLabel(f"{APP_DISPLAY} v{APP_VERSION}")
+        self.models_btn = QPushButton("Download / manage models…")
+        self.models_btn.setToolTip(
+            "Choose which model weights to download now (sizes and licences shown).\n"
+            "Models you skip are fetched automatically on first use."
+        )
         self.update_btn = QPushButton("Check for updates")
         self.update_label = QLabel("")
         self.update_label.setWordWrap(True)
         self.update_label.setProperty("role", "dim")
         brow = QHBoxLayout()
+        brow.addWidget(self.models_btn, 0)
         brow.addWidget(self.update_btn, 0)
+        brow.addStretch(1)
         gl.addWidget(ver)
         gl.addLayout(brow)
         gl.addWidget(self.update_label)
@@ -453,13 +469,15 @@ class SettingsPage(QWidget):
             self.depth_out_combo, self.container_combo, self.codec_combo,
             self.order_combo, self.backend_combo,
             self.ws_aspect_combo, self.ws_mode_combo, self.stereo_format_combo,
+            self.face_model_combo,
         ):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
-        for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin):
+        for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin):
             w.valueChanged.connect(self._on_change)
         for w in (
             self.sr_cb, self.sr_pass2_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
             self.ws_cb, self.depth_cb, self.stereo_cb, self.audio_cb, self.scene_cb, self.keep_cb,
+            self.face_cb,
         ):
             w.toggled.connect(self._on_change)
         for rb in (self.mode_auto, self.mode_detect, self.mode_manual):
@@ -471,6 +489,7 @@ class SettingsPage(QWidget):
         for cb in self._manual_checks.values():
             cb.toggled.connect(self._on_change)
         self.update_btn.clicked.connect(self._check_updates)
+        self.models_btn.clicked.connect(self.models_requested.emit)
 
     # -- model combos ---------------------------------------------------------
 
@@ -565,6 +584,21 @@ class SettingsPage(QWidget):
         return PRESET_ORDER[self.preset_combo.currentIndex()]
 
     # -- load / collect -----------------------------------------------------------
+
+    def set_cuda_available(self, cuda_ok: bool) -> None:
+        """Called when the worker reports GPU info: without CUDA the TensorRT/ONNX
+        backends are removed and the combo is disabled with an explanatory note."""
+        if cuda_ok:
+            return
+        for i in range(self.backend_combo.count() - 1, -1, -1):
+            if self.backend_combo.itemData(i) in ("tensorrt", "onnx"):
+                self.backend_combo.removeItem(i)
+        self.backend_combo.setCurrentIndex(0)
+        self.backend_combo.setEnabled(False)
+        self.backend_combo.setToolTip(
+            "No NVIDIA GPU detected — AI stages need an NVIDIA GPU. TensorRT / ONNX / CUDA backends are unavailable."
+        )
+        self.gpu_note.setVisible(True)
 
     def load(self, s) -> None:  # s: aive.config.Settings
         self._loading = True

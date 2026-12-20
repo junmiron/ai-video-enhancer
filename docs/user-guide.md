@@ -21,13 +21,24 @@ and artifact QA always runs last, right before encoding.
 
 ## First launch
 
+**If you downloaded the launcher (`ai-video-enhancer.exe`):** the first double-click
+opens a small setup window and creates `_internal\` next to the exe (portable Python,
+PyTorch/TensorRT or CPU-only wheels, app files — several GB, a few minutes). When it
+finishes the app opens with the **Choose models to download** dialog: tick the packs
+you want (Anime / Live-action / Depth & 3D / Face) — sizes and licences are shown — or
+press *Skip for now*. Later launches start the app straight away; reopen the dialog any
+time from **Settings → Download / manage models…**. If there is no NVIDIA GPU, setup
+installs the CPU-only package set (no CUDA/TensorRT) and the app hides those backends.
+If the NVIDIA driver is older than r580 the setup window asks you to update the driver
+and retry. A broken runtime is rebuilt with `ai-video-enhancer.exe --repair`.
+
 1. Start the app — the top banner shows your GPU and runtimes, e.g.
    `RTX 5090 — CUDA ready · TensorRT 11.x · VRAM 32 GiB`. If it says *No NVIDIA
    GPU detected*, AI models cannot run on this machine (the app will not queue jobs).
-2. On the **Home** page, drop a video onto the window (or use *Browse*). The first
-   job for a preset triggers a one-time download of that preset's default models
-   (progress shown in the first-run card; weights are cached under
-   `%LOCALAPPDATA%\ai-video-enhancer\models\` and never re-downloaded).
+2. On the **Home** page, drop a video onto the window (or use *Browse*). Any model you
+   skipped in the chooser is downloaded on first use (progress shown in the first-run
+   card; weights are cached under `%LOCALAPPDATA%\ai-video-enhancer\models\` and
+   never re-downloaded).
 3. No video handy? Use **Generate sample clip** on the Home page to create a short
    anime-style test clip, then run *Fast Preview* on it to see the whole pipeline
    in under a minute.

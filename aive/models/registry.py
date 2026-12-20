@@ -20,6 +20,7 @@ class ModelInfo:
     urls: list[str] = field(default_factory=list)
     sha256: str | None = None
     min_vram_gb: float = 0.0
+    size_bytes: int = 0  # approx download size, filled by tools/fetch_model_sizes.py (0 = unknown)
     backends: dict = field(default_factory=lambda: {"cuda": True, "tensorrt": False})
     license: str = ""
     recommended_for: str = ""
