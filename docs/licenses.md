@@ -1,9 +1,10 @@
 # License Audit — AI Video Enhancer
 
-**Audit date: 2026-09-22 (M8c).** Scope: everything the app ships or downloads —
-app code, vendored model architectures, runtime dependencies, and all 22 model
-weights in [`assets/models/manifest.json`](../assets/models/manifest.json)
-(incl. SeedVR2-3B's 4-file bundle).
+**Audit date: 2026-09-22 (M8c); updated 2026-12-20 (M12).** Scope: everything the
+app ships or downloads — app code, vendored model architectures, runtime
+dependencies, and all 32 model weights in
+[`assets/models/manifest.json`](../assets/models/manifest.json) (incl. SeedVR2-3B's
+4-file bundle).
 
 Context: this is a **personal-use** application (project decision D3), so
 non-commercial (NC) and research-only weights are acceptable here. They are
@@ -33,8 +34,14 @@ dates in §4) and re-verified on 2026-09-22 where noted.
 | SeedVR2 (`upscale/_seedvr/` runner + vendored NaDiT + Video-VAE-v3) | **Apache-2.0** (© 2025 Bytedance Ltd.) | vendored from ByteDance-Seed/SeedVR (`common`, `models/dit_v2`, `models/video_vae_v3`, `projects/video_diffusion_sr/infer.py`) | Implemented 2026-10-19 (Phase B) — GPU verification pending; weights not committed, downloaded on first use (§6). No NC restriction on the model card. |
 | SCUNet arch (`qa/repairs/_scunet_arch.py`) | **Apache-2.0** | cszn/SCUNet | Weights: personal-use TAS mirror of KAIR v1.0. |
 | deepDeband-f arch (`qa/repairs/_deepdeband_arch.py`) | **BSD-3 + MIT** (pytorch-CycleGAN-and-pix2pix / RaymondLZhou/deepDeband) | vendored from both | Weights: personal-use TAS mirror. |
+| `_hat_arch.py` (HAT x4) | **Apache-2.0 / MIT** (XPixelGroup/HAT) | vendored, attribution header in file | Weights from Acly/hat (Hugging Face) — §2. |
+| `_swinir_arch.py` (SwinIR x4) | **Apache-2.0** (JingyunLiang/SwinIR) | vendored, attribution header in file | Weights from the official SwinIR release — §2. |
+| `_vrt_arch.py`, `_rvrt_arch.py` (VRT / RVRT x4) | **BSD-3** (© Facebook, Inc. and affiliates — JingyunLiang/VRT, RVRT) | vendored, BSD header retained | Weights from the official releases — §2. |
+| `_basicvsr_pp_arch.py` (BasicVSR++ x4) | **Apache-2.0** (OpenMMLab / mmediting) | vendored, attribution header in file | Weights from download.openmmlab.com — §2. |
+| `ema_vfi_model.py` (EMA-VFI) | **MIT / Apache-2.0** (MCG-NJU / WAS, EMA-VFI) | ported arch + safetensors loader | Weights: Hugging Face `WAS/EMA-VFI` — §2. |
+| `face/_upstream/` (CodeFormer + GFPGAN clean archs + BasicSR compat shim) | CodeFormer: **S-Lab License 1.0 (non-commercial ⚠️)**; GFPGAN clean StyleGAN2 arch: **Apache-2.0** (Tencent ARC); compat shim: ours | vendored from sczhou/CodeFormer and TencentARC/GFPGAN, only import lines adapted | Official checkpoints load strictly (515/515 and 285/285 keys) — §2. |
 
-## 2. Model weights (manifest, all 20)
+## 2. Model weights (manifest, all 32)
 
 | Model | Task | Weights license | Host | ⚠️ NC/research | Verified |
 |---|---|---|---|---|---|
@@ -55,6 +62,16 @@ dates in §4) and re-verified on 2026-09-22 where noted.
 | depth_anything_v2_small | depth | **Apache-2.0** (Depth-Anything-V2) | Hugging Face (official) | — | M5 09-20; sha-pinned |
 | limbo_v1 / limbo_v2 | depth | **CC BY-NC 4.0 + TAS commercial grant** (NevermindNilas/Ai-models) | TAS-Models-Host / Ai-models | ⚠️ NC (grant covers TAS ecosystem use; personal use OK per D3 either way) | M5 09-20 (repo README); sha-pinned |
 | depth_anything_3_small / _base | depth | **Apache-2.0** (Depth-Anything-3) | TAS-Models-Host (official checkpoints) | — | M5 09-20; sha-pinned |
+| hat_x4 | sr | **Apache-2.0 / MIT** (XPixelGroup HAT) | Hugging Face (Acly/hat) | — | M11 2026-11; sha-pinned |
+| swinir_x4 | sr | **Apache-2.0** (JingyunLiang/SwinIR) | GitHub release (official) | — | M11 2026-11; sha-pinned |
+| vrt_x4 | sr | **BSD-3-Clause** (JingyunLiang/VRT) | GitHub release (official) | — | M11 2026-11; sha-pinned |
+| rvrt_x4 | sr | **BSD-3-Clause** (JingyunLiang/RVRT) | GitHub release (official) | — | M11 2026-11; sha-pinned |
+| basicvsr_pp_x4 | sr | **Apache-2.0** (OpenMMLab / Kelvin Chan) | download.openmmlab.com | — | M11 2026-11; sha-pinned |
+| ema_vfi | fi | **MIT / Apache-2.0** (MCG-NJU / WAS) | Hugging Face (`WAS/EMA-VFI`) | — | M11 2026-11; sha-pinned |
+| film | fi | **Apache-2.0** (Google Research) — official checkpoint exported to TorchScript (dajes/jkawamoto) | Hugging Face (`jkawamoto/frame-interpolation-pytorch`) | — | M12 2026-12-20; sha-pinned; strict TorchScript load verified |
+| face_yunet | face | **Apache-2.0** (OpenCV Zoo) | GitHub (opencv_zoo) | — | M12 2026-12-20; sha-pinned |
+| gfp_transformer | face | **Apache-2.0** (Tencent ARC, GFPGAN v1.4) | GitHub release (official) | — | M12 2026-12-20; strict CPU load 285/285 keys |
+| codeformer | face | **S-Lab License 1.0 — non-commercial research only** (sczhou/CodeFormer) | GitHub release (official) | ⚠️ NC | M12 2026-12-20; strict CPU load 515/515 keys |
 
 ## 3. Runtime dependencies (bundled in the frozen build)
 
@@ -100,4 +117,5 @@ each), swap FFmpeg for an LGPL-clean build, and re-run this audit.
 | 2026-09-21 (M2.x) | GMFSS code MIT (Fortuna), weights unlicensed upstream; M2M Adobe Research License (code+weights); multi-file bundle integrity | Repo inspection + downloads; manifest sha pins |
 | 2026-09-22 (M8c, this audit) | FILM Apache-2.0; M2M Adobe license text re-read; GMFSS_Fortuna MIT re-read; TAS AGPL noted; **spandrel LICENSE = MIT** + `upcunet_v3.py` provenance (bilibili-derived); Real-ESRGAN LICENSE (BSD-3) + current README re-checked; bilibili/Real-CUGAN-models confirmed deleted (404) | Local upstream clones in the session scratchpad + raw fetches from GitHub (spandrel, Real-ESRGAN); results recorded above |
 | 2026-10-15 (FILM removal) | **FILM removed from product** — no longer bundled or shipped, so its Apache-2.0 license is no longer relevant to distribution; all other model licenses unchanged | Code/manifest/bundle inspection after removal; full test suite green |
+| 2026-12-20 (M12) | FILM re-added as the official TorchScript export (Apache-2.0); CodeFormer S-Lab 1.0 ⚠️ NC, GFPGAN v1.4 + YuNet Apache-2.0; HAT/SwinIR Apache-2.0/MIT, VRT/RVRT BSD-3, BasicVSR++ Apache-2.0, EMA-VFI MIT/Apache-2.0 — all sha-pinned in the manifest; face checkpoints loaded strictly (CodeFormer 515/515, GFPGAN 285/285) | Manifest inspection; strict CPU loads; git log of the vendored arch headers |
 | 2026-10-18 → 19 (SeedVR2 research + integration) | SeedVR2-3B **Apache-2.0** (© Bytedance); repo has exactly 4 files — `seedvr2_ema_3b.pth` (~12.6 GB), `ema_vae.pth`, `pos_emb.pt`, `neg_emb.pt`. All four downloaded and SHA-256 verified: DiT `6bcc5ac59447e97b…`, VAE `c7df8a67e68b7f9a…`, pos `fa07a14844314772…`, neg `6a43e5800ef2354f…`. No NC restriction on the model card. Both checkpoints are plain state dicts (DiT 635 keys, VAE 250 keys) — no EMA wrapper; load under torch's default `weights_only=True` | Cloned ByteDance-Seed/SeedVR; HF API + `huggingface_hub.snapshot_download`; SHA-256 of the downloaded files. Phase B code (runner + vendored arch + manifest wiring) complete 2026-10-19, CPU tests green; GPU verification pending |

@@ -81,6 +81,22 @@ def _sr_frame_stream(
         yield up
 
 
+def render_stereo_bgr(frame_bgr: np.ndarray, depth_gray: np.ndarray, stereo_cfg) -> np.ndarray:
+    """RGB<->BGR boundary for the stereo renderer.
+
+    ``stereo3d.render_stereo_frame`` works in RGB (the Dubois anaglyph photometric
+    matrices are R/G/B), while pipeline frames and the Stereo3DWriter are BGR.
+    Converting here keeps the red/cyan channels correct for anaglyph output; the
+    channel-agnostic SBS/OU formats are unchanged by the round trip.
+    """
+    import cv2
+
+    from .stereo3d import render_stereo_frame
+
+    rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+    return cv2.cvtColor(render_stereo_frame(rgb, depth_gray, stereo_cfg), cv2.COLOR_RGB2BGR)
+
+
 def run_depth_pass(
     source_path: str | Path,
     depth_out_path: str | Path,
@@ -98,7 +114,7 @@ def run_depth_pass(
     from ..scenes import detect_scenes
     from .chunk_stream import stream_depth_chunks, stream_depth_chunks_with_frames
     from .stage import DEPTH_SPECS, disparity_stretch, get_depth_runner, spec_for_depth
-    from .stereo3d import Stereo3DConfig, render_stereo_frame
+    from .stereo3d import Stereo3DConfig
     from .writer import DepthWriter, Stereo3DWriter
 
     source_path = str(source_path)
@@ -203,8 +219,7 @@ def run_depth_pass(
                         gray = cv2.resize(gray, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
                     writer.write(gray)
                     if stereo_writer is not None:
-                        s3d_frame = render_stereo_frame(f, gray, stereo_cfg)
-                        stereo_writer.write(s3d_frame)
+                        stereo_writer.write(render_stereo_bgr(f, gray, stereo_cfg))
                     done += 1
                     _progress(done, total_frames, t0, emit)
                     if control is not None and control.cancelled:
@@ -214,8 +229,7 @@ def run_depth_pass(
                     gray = runner(frame)  # type: ignore[operator]
                     writer.write(gray)
                     if stereo_writer is not None:
-                        s3d_frame = render_stereo_frame(frame, gray, stereo_cfg)
-                        stereo_writer.write(s3d_frame)
+                        stereo_writer.write(render_stereo_bgr(frame, gray, stereo_cfg))
                     done += 1
                     _progress(done, total_frames, t0, emit)
                     if control is not None and control.cancelled:

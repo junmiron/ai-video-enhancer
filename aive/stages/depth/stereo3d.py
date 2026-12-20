@@ -279,7 +279,11 @@ def render_stereo_frame(
     depth_map: np.ndarray,
     cfg: Stereo3DConfig,
 ) -> np.ndarray:
-    """Process one 2D image and depth map into the configured 3D stereoscopic format."""
+    """Process one 2D image and depth map into the configured 3D stereoscopic format.
+
+    ``image_rgb`` must be **RGB** (the anaglyph Dubois matrices are R/G/B; feeding
+    BGR swaps red and blue).  Returns RGB for anaglyph/SBS/OU as well — convert at
+    the BGR boundary (see depth_pass._render_stereo_bgr)."""
     left, right = synthesize_stereo_pair(
         image_rgb,
         depth_map,

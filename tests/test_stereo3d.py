@@ -80,3 +80,38 @@ def test_render_stereo_frame_pipeline():
     cfg_anaglyph = Stereo3DConfig(enabled=True, format="anaglyph_red_cyan")
     out_ana = render_stereo_frame(img, depth, cfg_anaglyph)
     assert out_ana.shape == (h, w, 3)
+
+
+def test_anaglyph_rgb_channel_order():
+    """Half-colour anaglyph: R = luma(left), G/B = right (RGB contract)."""
+    h, w = 8, 8
+    left = np.zeros((h, w, 3), dtype=np.uint8)
+    right = np.zeros((h, w, 3), dtype=np.uint8)
+    left[..., 0] = 200   # red-only, left eye (RGB)
+    right[..., 2] = 180  # blue-only, right eye (RGB)
+
+    out = render_anaglyph(left, right, mode="half_color")
+    assert out[..., 0].mean() == pytest.approx(0.299 * 200, abs=2.0)  # red = luma(left)
+    assert out[..., 1].mean() == 0
+    assert out[..., 2].mean() == pytest.approx(180.0, abs=1.0)        # blue = right.B
+
+
+def test_depth_pass_stereo_bgr_boundary_keeps_red_in_red():
+    """Pipeline frames are BGR; anaglyph must not swap red and blue."""
+    from aive.stages.depth.depth_pass import render_stereo_bgr
+
+    h, w = 16, 16
+    frame_bgr = np.zeros((h, w, 3), dtype=np.uint8)
+    frame_bgr[..., 2] = 200  # pure red in BGR (channel 2)
+    depth = np.full((h, w), 0.5, dtype=np.float32)  # at the convergence plane -> no disparity
+    cfg = Stereo3DConfig(
+        enabled=True, format="anaglyph_red_cyan", anaglyph_mode="half_color",
+        separation=0.0, convergence=0.5,
+    )
+
+    out_bgr = render_stereo_bgr(frame_bgr, depth, cfg)
+    assert out_bgr.shape == (h, w, 3)
+    # Half-colour anaglyph: R = luma(left) = 0.299*200 ~ 60; right view has no G/B.
+    assert out_bgr[..., 2].mean() == pytest.approx(0.299 * 200, abs=3.0), "red channel must carry luma(left)"
+    assert out_bgr[..., 0].mean() < 3.0, "blue channel must come from the (blue-less) right view"
+    assert out_bgr[..., 1].mean() < 3.0

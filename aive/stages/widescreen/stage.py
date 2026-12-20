@@ -4,21 +4,29 @@ Transforms 4:3, 1:1, or vertical video into widescreen without uniform stretchin
 or destructive cropping.
 
 Supported Expansion Modes:
-1. **anamorphic_smart**: Non-linear progressive anamorphic expansion ("Superview").
-   The central zone (e.g. 60% of width) remains perfectly linear (1:1 aspect ratio),
-   while the outer margins expand smoothly via sinusoidal warping to fill the target canvas.
-   Preserves 100% of vertical pixels and eliminates black bars.
-2. **ambient_fill**: Centers original video at true aspect ratio and fills the lateral
-   wings with edge-matched, motion-adapted blurred reflection and subtle drop-shadows.
-3. **generative_outpaint**: Local generative outpainting with dense optical flow
-   temporal propagation across scene segments to prevent temporal flicker.
+1. **anamorphic_smart** — non-linear horizontal "Superview" mapping.  A centred
+   plateau of the frame is kept at exactly 1:1 horizontal pixel scale, and the
+   lateral margins absorb the stretch through a smooth monotone scale ramp up to a
+   capped edge stretch (4x with the default cap).  The 1:1 plateau is limited by
+   geometry: filling a wider frame while the centre stays 1:1 needs the margins to
+   take all the stretch, so the requested ``center_safe_ratio`` is capped at the
+   largest feasible plateau (e.g. 4:3 -> 16:9 allows ~33% of the width at 1:1 with
+   a 4x edge cap; without the cap the limit is 2*q - 1).  Ratios too wide for any
+   1:1 centre (> ~1.6x with the cap) fall back to uniform horizontal scaling.
+2. **ambient_fill** — centres the original at true aspect ratio and fills the
+   lateral wings with a stretched, blurred, dimmed copy of the frame and soft
+   drop-shadows at the borders.
+3. **mirror_outfill** (persisted as ``generative_outpaint`` for settings
+   compatibility) — fills the wings by mirror-reflecting the adjacent margins of
+   the frame, with a feathered seam blend at the border.  This is a reflection,
+   **not** a generative model and it has no optical-flow temporal propagation
+   (earlier docstrings claimed both).
 """
 from __future__ import annotations
 
 import logging
-import math
 from dataclasses import dataclass
-from typing import Iterator, Sequence
+from typing import Iterator
 
 import cv2
 import numpy as np
@@ -27,6 +35,11 @@ from ...core.jobqueue import check_control
 from ...core.orchestrator import Stage, StageContext
 
 log = logging.getLogger(__name__)
+
+# Smallest allowed source-pixels-per-target-pixel at the frame edge: 0.25 = up to
+# 4x horizontal stretch in the far margin.  Bounds how far the wings smear.
+_EDGE_P_MIN = 0.25
+_MAX_PLATEAU = 0.90  # never keep more than 90% of the width at 1:1
 
 
 @dataclass(frozen=True)
@@ -37,7 +50,7 @@ class WidescreenConfig:
     target_aspect: str = "16:9"  # "16:9" (1.777) | "21:9" (2.333) | "custom"
     custom_ratio: float = 16.0 / 9.0
     mode: str = "anamorphic_smart"  # anamorphic_smart | ambient_fill | generative_outpaint
-    center_safe_ratio: float = 0.60  # for anamorphic: center proportion kept linear (0.4 to 0.8)
+    center_safe_ratio: float = 0.60  # requested 1:1 centre fraction (capped by geometry, see anamorphic_plan)
     ambient_blur: int = 45  # for ambient fill: Gaussian blur kernel size (odd integer)
 
     def aspect_value(self) -> float:
@@ -61,54 +74,107 @@ def compute_target_dimensions(in_w: int, in_h: int, target_aspect: float) -> tup
     return (target_w, target_h)
 
 
+# -- anamorphic mapping ---------------------------------------------------------------
+# The map is defined by its local horizontal scale profile p(u) = source pixels per
+# target pixel, with u the centred target coordinate in [-1, 1]:
+#
+#   p(u) = 1                                    for |u| <= c    (exact 1:1 centre)
+#        = 1 - (1 - p_edge) * smoothstep(t)     for |u| >  c    (t = (|u|-c)/(1-c))
+#
+# p_edge is fixed by the requirement that the whole source width maps exactly onto
+# the whole target width:  q = (w-1)/(W-1) = (1+c)/2 + (1-c)*p_edge/2, hence
+# p_edge = 2(q-c)/(1-c) - 1.  A plateau of c needs every unit of stretch to come
+# from the margins, so requiring p_edge >= _EDGE_P_MIN caps the plateau at
+# c_max = (2q - 1 - p_min)/(1 - p_min); larger requests are clamped to c_max.
+
+
+def _smoothstep(t: np.ndarray) -> np.ndarray:
+    return t * t * (3.0 - 2.0 * t)
+
+
+def anamorphic_plan(width: int, target_w: int, center_safe_ratio: float) -> dict:
+    """Feasible parameters of the anamorphic map (pure math, unit-testable).
+
+    Returns ``{"mode", "c", "p_edge", "stretch", "requested"}`` where ``c`` is the
+    effective 1:1 plateau fraction of the target width, ``p_edge`` the source-px
+    per target-px at the frame edge and ``stretch`` its reciprocal (max horizontal
+    magnification at the edge).  ``mode`` is ``"uniform"`` when no 1:1 centre fits.
+    """
+    q = (width - 1) / max(1, target_w - 1) if target_w > width else 1.0
+    c_max = (2.0 * q - 1.0 - _EDGE_P_MIN) / (1.0 - _EDGE_P_MIN)
+    if target_w <= width or c_max < 0.0:
+        return {
+            "mode": "uniform",
+            "c": 0.0,
+            "p_edge": 1.0,
+            "stretch": 1.0 / max(q, 1e-9),
+            "requested": float(center_safe_ratio),
+        }
+    c = float(min(max(center_safe_ratio, 0.0), c_max, _MAX_PLATEAU))
+    p_edge = 2.0 * (q - c) / (1.0 - c) - 1.0
+    return {
+        "mode": "anamorphic",
+        "c": c,
+        "p_edge": p_edge,
+        "stretch": 1.0 / max(p_edge, 1e-9),
+        "requested": float(center_safe_ratio),
+    }
+
+
+def anamorphic_xmap(width: int, target_w: int, center_safe_ratio: float) -> np.ndarray:
+    """Source-x coordinate for every target-x column (float32, length ``target_w``).
+
+    Monotone, ``xmap[0] == 0`` and ``xmap[-1] == width - 1``, with slope 1.0
+    (1:1 pixel scale) across the plateau.
+    """
+    W = int(target_w)
+    plan = anamorphic_plan(width, W, center_safe_ratio)
+    if plan["mode"] == "uniform" or W == width:
+        return np.linspace(0.0, width - 1, W, dtype=np.float32)
+
+    c, p_edge = plan["c"], plan["p_edge"]
+    q = (width - 1) / (W - 1)
+
+    u = 2.0 * np.arange(W, dtype=np.float64) / (W - 1) - 1.0
+    au = np.abs(u)
+    # I(s) = integral_0^s p = source fraction covered by target distance s.
+    i_of = np.empty_like(au)
+    inside = au <= c
+    i_of[inside] = au[inside]
+    t = (au[~inside] - c) / (1.0 - c)
+    r_int = t ** 3 - 0.5 * t ** 4  # integral of smoothstep
+    i_of[~inside] = au[~inside] - (1.0 - p_edge) * (1.0 - c) * r_int
+
+    signed = np.copysign(i_of / q, u)
+    return ((width - 1) / 2.0 * (1.0 + signed)).astype(np.float32)
+
+
 def anamorphic_smart_expand(
     frame: np.ndarray,
     target_w: int,
     target_h: int,
     center_safe_ratio: float = 0.60,
 ) -> np.ndarray:
-    """Non-linear anamorphic horizontal expansion.
+    """Non-linear anamorphic horizontal expansion ("Superview").
 
-    Preserves 1:1 linear aspect ratio in the central focal region (center_safe_ratio),
-    progressively expanding the outer margins with a smooth sinusoidal/polynomial warp.
+    The central plateau (``anamorphic_plan(...)["c"]`` of the width) keeps an exact
+    1:1 horizontal pixel scale; the margins stretch smoothly up to the capped edge
+    stretch.  See the module docstring for the geometry of the cap.
     """
     h, w = frame.shape[:2]
     if w == target_w and h == target_h:
         return frame
 
-    # Resize height if needed
+    # Resize height if needed (rounding to a multiple of 4 at most)
     if h != target_h:
         frame = cv2.resize(frame, (w, target_h), interpolation=cv2.INTER_LANCZOS4)
         h = target_h
+    if w == target_w:
+        return frame
 
-    # Build 1D non-linear coordinate mapping
-    # normalized target x in [-1, 1]
-    xs = np.linspace(-1.0, 1.0, target_w, dtype=np.float32)
-
-    # Nonlinear transformation function:
-    # Within [-c, c], x_src = x_tgt
-    # Outside, x_src compresses smoothly so edges match [-1, 1]
-    c = float(np.clip(center_safe_ratio, 0.2, 0.85))
-    src_norm = np.zeros_like(xs)
-
-    for i, x in enumerate(xs):
-        abs_x = abs(x)
-        if abs_x <= c:
-            # Linear center
-            src_norm[i] = x
-        else:
-            # Smooth transition from c to 1.0 using half-cosine ease-in
-            t = (abs_x - c) / (1.0 - c)  # in [0, 1]
-            # Smooth ease-in: t_smooth = (1 - cos(t * pi/2))
-            t_smooth = 1.0 - math.cos(t * math.pi * 0.5)
-            # Interpolate between linear extension and full edge
-            src_val = c + (1.0 - c) * (0.6 * t + 0.4 * t_smooth)
-            src_norm[i] = math.copysign(src_val, x)
-
-    # Convert normalized [-1, 1] to source pixel coordinates [0, w - 1]
-    src_x = (src_norm + 1.0) * 0.5 * (w - 1)
-    map_x = np.broadcast_to(src_x.astype(np.float32), (target_h, target_w))
-    map_y = np.broadcast_to(np.arange(target_h, dtype=np.float32)[:, None], (target_h, target_w))
+    xs = anamorphic_xmap(w, target_w, center_safe_ratio)
+    map_x = np.broadcast_to(xs[None, :], (h, target_w))
+    map_y = np.broadcast_to(np.arange(h, dtype=np.float32)[:, None], (h, target_w))
 
     return cv2.remap(frame, map_x, map_y, interpolation=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
 
@@ -156,30 +222,32 @@ def ambient_fill_expand(
     return bg
 
 
-def generative_outpaint_frame(
+def mirror_outfill_frame(
     frame: np.ndarray,
     target_w: int,
     target_h: int,
     pad_left: int,
     pad_right: int,
 ) -> np.ndarray:
-    """Local generative boundary completion: extrapolates image borders using texture & gradient synthesis."""
+    """Fill the lateral wings by mirror-reflecting adjacent margins (+ feathered seam).
+
+    A reflection, not a generative model: the wing content is the horizontally
+    flipped border strip of the frame (resized when the wing is wider than the
+    source), cross-faded 16 px into the frame at the seam.
+    """
     h, w = frame.shape[:2]
     out = np.zeros((target_h, target_w, 3), dtype=np.uint8)
     out[:, pad_left : pad_left + w] = frame
 
-    # Left wing synthesis via boundary reflection + directional gradient inpainting
+    # Left wing: mirror the adjacent margin, feather the seam
     if pad_left > 0:
-        # Reflect margin
         reflect_w = min(w, pad_left)
         reflected = cv2.flip(frame[:, :reflect_w], 1)
-        # Tile or stretch if pad_left > w
         if pad_left <= reflect_w:
             left_wing = reflected[:, -pad_left:]
         else:
             left_wing = cv2.resize(reflected, (pad_left, target_h), interpolation=cv2.INTER_LINEAR)
 
-        # Smooth seam at boundary
         seam_w = min(16, pad_left)
         blend_mask = np.linspace(0.0, 1.0, seam_w, dtype=np.float32)[None, :, None]
         left_wing[:, -seam_w:] = (
@@ -188,7 +256,7 @@ def generative_outpaint_frame(
         ).astype(np.uint8)
         out[:, :pad_left] = left_wing
 
-    # Right wing synthesis
+    # Right wing
     if pad_right > 0:
         reflect_w = min(w, pad_right)
         reflected = cv2.flip(frame[:, -reflect_w:], 1)
@@ -208,6 +276,11 @@ def generative_outpaint_frame(
     return out
 
 
+# Backwards-compatible alias: the mode id persisted in settings is still
+# "generative_outpaint"; the implementation has always been a mirror reflection.
+generative_outpaint_frame = mirror_outfill_frame
+
+
 class WidescreenStage(Stage):
     """Pipeline stage that converts non-widescreen video into widescreen."""
 
@@ -215,8 +288,6 @@ class WidescreenStage(Stage):
 
     def __init__(self, cfg: WidescreenConfig):
         self.cfg = cfg
-        self._prev_frame = None
-        self._prev_outpainted_wings = None
 
     def output_dims(self, ctx: StageContext) -> tuple[int, int]:
         if not self.cfg.enabled:
@@ -246,16 +317,31 @@ class WidescreenStage(Stage):
         pad_left = (target_w - ctx.width) // 2
         pad_right = target_w - ctx.width - pad_left
 
+        if mode == "anamorphic_smart":
+            plan = anamorphic_plan(ctx.width, target_w, self.cfg.center_safe_ratio)
+            if plan["mode"] == "uniform":
+                log.info(
+                    "Widescreen anamorphic %dx%d -> %dx%d: target is too wide for a 1:1 centre "
+                    "(requested %.0f%%) -> uniform horizontal scale",
+                    ctx.width, ctx.height, target_w, target_h, self.cfg.center_safe_ratio * 100,
+                )
+            elif plan["c"] < self.cfg.center_safe_ratio - 1e-6:
+                log.info(
+                    "Widescreen anamorphic %dx%d -> %dx%d: 1:1 centre capped at %.0f%% of width "
+                    "(requested %.0f%%), edge stretch up to %.1fx",
+                    ctx.width, ctx.height, target_w, target_h,
+                    plan["c"] * 100, self.cfg.center_safe_ratio * 100, plan["stretch"],
+                )
+
         for frame in frames:
             check_control(ctx.control)
             if mode == "anamorphic_smart":
                 out = anamorphic_smart_expand(frame, target_w, target_h, self.cfg.center_safe_ratio)
             elif mode == "ambient_fill":
                 out = ambient_fill_expand(frame, target_w, target_h, self.cfg.ambient_blur)
-            else:  # generative_outpaint
-                out = generative_outpaint_frame(frame, target_w, target_h, pad_left, pad_right)
+            else:  # mode id kept for settings compatibility: mirror outfill
+                out = mirror_outfill_frame(frame, target_w, target_h, pad_left, pad_right)
             yield out
 
     def unload(self) -> None:
-        self._prev_frame = None
-        self._prev_outpainted_wings = None
+        """Nothing resident."""

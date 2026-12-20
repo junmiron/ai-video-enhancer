@@ -529,3 +529,35 @@ def test_amt_l_torch_sanity():
 
     del runner
     torch.cuda.empty_cache()
+
+
+def test_rife_treats_onnx_and_vulkan_as_cuda_fallback(monkeypatch):
+    """Only auto/tensorrt/cuda exist for FI: 'onnx' is SR-only and Vulkan was removed.
+
+    Selecting either must not raise and must build the PyTorch path (no TRT, no Vulkan).
+    """
+    import aive.stages.interpolate.stage as st
+
+    calls = {}
+
+    class _FakeModel:
+        def eval(self):
+            return self
+
+    def fake_load(variant, weights_path, device="cuda", dtype=None):
+        calls["load"] = (variant, device)
+        return _FakeModel()
+
+    def fake_trt(self, weights_path):
+        calls["trt"] = True
+
+    monkeypatch.setattr(st, "load_rife", fake_load)
+    monkeypatch.setattr(st.RIFERunner, "_build_trt", fake_trt)
+
+    for backend in ("onnx", "vulkan"):
+        calls.clear()
+        r = st.RIFERunner("w.pt", width=96, height=64, use_trt=True, backend=backend)
+        assert r._trt_runner is None and r._torch_model is not None
+        assert "trt" not in calls and calls["load"][0] == "rife_425"
+        r.unload()
+        assert r._torch_model is None and r._trt_runner is None

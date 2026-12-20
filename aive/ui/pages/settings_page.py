@@ -255,9 +255,9 @@ class SettingsPage(QWidget):
 
         ws_r2.addWidget(QLabel("Mode:"))
         self.ws_mode_combo = QComboBox()
-        self.ws_mode_combo.addItem("Smart Anamorphic (1:1 center + lateral warp)", "anamorphic_smart")
+        self.ws_mode_combo.addItem("Smart Anamorphic (1:1 centre plateau + edge stretch)", "anamorphic_smart")
         self.ws_mode_combo.addItem("Ambient Outfill (edge-matched blur wings)", "ambient_fill")
-        self.ws_mode_combo.addItem("Generative Outpainting", "generative_outpaint")
+        self.ws_mode_combo.addItem("Mirror Outfill (reflected wings, feathered seam)", "generative_outpaint")
         ws_r2.addWidget(self.ws_mode_combo, 1)
         gl.addLayout(ws_r2)
         lay.addWidget(g)
@@ -398,15 +398,14 @@ class SettingsPage(QWidget):
         self.backend_combo.addItem("Auto (TensorRT > CUDA fallback)", "auto")
         self.backend_combo.addItem("TensorRT (Fastest on NVIDIA RTX)", "tensorrt")
         self.backend_combo.addItem("PyTorch CUDA (Universal GPU)", "cuda")
-        self.backend_combo.addItem("ONNX Runtime (DirectML / CPU)", "onnx")
-        self.backend_combo.addItem("Vulkan / NCNN (Cross-vendor)", "vulkan")
+        self.backend_combo.addItem("ONNX Runtime — super-resolution only", "onnx")
         self.backend_combo.setToolTip(
-            "Select hardware acceleration backend:\n"
-            "• Auto: Best available (TensorRT with automatic CUDA fallback)\n"
-            "• TensorRT: Maximum FPS via INT8/FP16 TensorRT engine\n"
-            "• PyTorch CUDA: Standard high-compatibility CUDA inference\n"
-            "• ONNX Runtime: Microsoft DirectML / ONNX engine\n"
-            "• Vulkan: Khronos Vulkan / NCNN acceleration"
+            "Select the inference backend:\n"
+            "• Auto: TensorRT where an engine exists, PyTorch-CUDA otherwise\n"
+            "• TensorRT: FP16/FP32 TensorRT engines (RIFE, SR frame models, restore, depth)\n"
+            "• PyTorch CUDA: standard CUDA inference for every model\n"
+            "• ONNX Runtime: super-resolution frame models only; frame interpolation, "
+            "restore, depth and face always run on TensorRT/CUDA"
         )
         brow_acc.addWidget(self.backend_combo, 1)
         gl_acc.addLayout(brow_acc)
@@ -490,7 +489,7 @@ class SettingsPage(QWidget):
                 tip.append(m.notes)
             if getattr(m, "backends", None):
                 b_avail = []
-                for b_name in ("tensorrt", "cuda", "onnx", "vulkan"):
+                for b_name in ("tensorrt", "cuda", "onnx"):
                     if m.backends.get(b_name):
                         b_avail.append(b_name.upper() if b_name in ("cuda", "onnx") else b_name.capitalize())
                 if b_avail:

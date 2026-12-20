@@ -7,14 +7,15 @@ artifact report. Personal-use Windows app; requires an NVIDIA GPU (CUDA +
 TensorRT).
 
 ```
-input video ──► scene detection ──► frame interpolation ──► upscale ──► artifact QA ──► encode ──► output
-                    (cuts never crossed)      (RIFE/GMFSS/M2M)        (CUGAN/ESRGAN/…)  (detect+repair)  (H.265 10-bit)
-                                                                                                    │
-                                                                                          optional depth-map pass
+input video ──► scene detection ──► [widescreen] ──► frame interpolation ──► upscale ──► [face restore] ──► artifact QA ──► encode ──► output
+                    (cuts never crossed)   (optional)   (RIFE/GMFSS/M2M/EMA-VFI/FILM)  (SR models)    (optional)     (detect+repair)  (H.265 10-bit)
+                                                                                                                                   │
+                                                                                                              optional depth-map / 2D-to-3D pass
 ```
 
-Stage order is configurable (interpolate-first vs upscale-first); artifact QA
-always runs last, right before encoding.
+Stage order is configurable (interpolate-first vs upscale-first); widescreen
+adaptation runs first when enabled, face restoration after the upscale stages,
+and artifact QA always runs last, right before encoding.
 
 ---
 
@@ -60,12 +61,26 @@ the settings panel, and your tweaks survive switching presets for unrelated grou
 - **Enable upscaling** — off = pass-through at source resolution.
 - **Model** — see [Models](#models-and-licenses). Hover any entry for its license and notes; `✓` means the weights are already cached.
 - **Scale** — target output scale. When it is an exact power of the model's native scale (e.g. ×4 or ×8 on an x2 model), the app chains that many AI passes so every step gets real super-resolution detail (true Nx) rather than one pass + resample. Any other target runs a single pass at the native scale, then a high-quality LANCZOS resize to the requested size (e.g. the Live Action preset runs the x4 Real-ESRGAN model at a 2× target).
+- **Pass 1 / Pass 2** — the upscale path is two configurable passes (model + scale each); tick *Enable second pass (Multi-Pass Staging)* to run Pass 2 after Pass 1. The intermediate frames are spooled to disk and the first model is unloaded before the second loads, so two SR models never share VRAM.
+- **Temporal clip models** (VRT x4, RVRT x4, BasicVSR++ x4) run windowed over the clip with overlap crossfades; they are CUDA-only and slower than the frame models.
 
 ### Frame interpolation
 - **Mode: Target FPS** — pick a target frame rate (24/30/50/60/120); the app computes the needed multiplier per scene.
 - **Mode: Multiplier** — fixed ×2 / ×3 / ×4 on top of the source rate.
-- **Model** — RIFE 4.25 family (with a *Quality* selector: Lite / Balanced / Heavy), or the experimental GMFSS and M2M. Any multiplier works with all models (continuous timestep).
+- **Model** — RIFE 4.25 family (with a *Quality* selector: Lite / Balanced / Heavy), GMFSS, M2M, AMT-S / AMT-L, EMA-VFI or **FILM** (large-motion transformer; official TorchScript model, fp16 on GPU — ~2.9 GiB at 1080p, ~11.3 GiB at 4K, with automatic tiled inference when free VRAM is short). Any multiplier works with all models (continuous timestep); FILM is the slowest per pair.
 - **De-duplicate held frames (threshold)** — anime often holds identical frames; values >0 skip interpolating pairs that differ by less than the threshold (Anime preset: 0.01).
+
+### Widescreen expansion (optional)
+Converts non-widescreen sources (4:3, 1:1, vertical) to 16:9 or 21:9 without black bars. Runs first in the chain.
+- **Smart Anamorphic** — keeps a centred plateau at an exact 1:1 horizontal scale and stretches only the margins smoothly (up to 4× at the frame edge). The plateau is limited by geometry: with the 4× edge-stretch cap the 1:1 zone covers about a third of the width for 4:3 → 16:9 (the log line in the Processing page states the effective percentage); targets more than ~1.6× wider than the source fall back to plain horizontal scaling.
+- **Ambient Outfill** — original centred at its true aspect ratio, wings filled with a blurred, dimmed copy and soft drop-shadows.
+- **Mirror Outfill** — wings are the mirrored adjacent margins, cross-faded at the seam (a reflection, not generative outpainting).
+
+### Face restoration (optional)
+Runs after the upscale stage, before QA.
+- **Model** — *CodeFormer* (default; S-Lab licence, non-commercial ⚠️) or *GFPGAN v1.4* (Apache-2.0). Faces are detected with YuNet and aligned to the 512-px face crop before restoration, then blended back.
+- **Restoration strength** — 1.0 = full model output, lower values blend back toward the original face (default 0.90).
+- The official checkpoints are required and hash-checked; a missing/corrupt file raises a clear error instead of running an uninitialised network.
 
 ### Artifact detection & repair
 The differentiator stage. Runs after upscale+interpolation, before encoding.
@@ -92,6 +107,16 @@ here never loses your enhanced video).
 - **Quality** (per-frame models): high / medium / low inference resolution.
 - **Window** (streaming models): 4/8/16/32 frames — larger windows are smoother
   over time but slower and more VRAM-hungry.
+- **2D-to-3D stereoscopy** (optional, uses the same depth pass): *Convert 2D to 3D
+  stereoscopic video* renders a left/right view pair (DIBR, disparity from the depth
+  map) and writes `<name>_3d.mp4` next to the depth output.
+  - **3D Format**: Half Side-by-Side (3D TV / VR), Full Side-by-Side (2W × H),
+    Red-Cyan Anaglyph (Dubois; viewable on any screen with red/cyan glasses),
+    Half or Full Over-Under (Top-Bottom).
+  - **Separation** (0.005–0.10, default 0.02) — parallax strength; **Convergence**
+    (0.0–1.0, default 0.50) — depth plane that stays stationary on screen.
+  - Disocclusion holes behind shifted foreground are filled (horizontal edge fill by
+    default; Telea inpainting selectable in the config).
 
 ### Output
 - **Container**: MP4 or MKV.
@@ -108,6 +133,11 @@ here never loses your enhanced video).
 - **Keep lossless workspace chunks after success** — debugging aid; off by default.
 - **Stage order**: *Interpolate → Upscale* (fast, TAS-proven for anime) or
   *Upscale → Interpolate* (max motion detail on live action; slower and more VRAM).
+- **Inference engine** (Hardware Acceleration group): *Auto* (TensorRT where an
+  engine exists, PyTorch-CUDA otherwise — the default), *TensorRT*, *PyTorch CUDA*,
+  or *ONNX Runtime* which applies to **super-resolution frame models only** (frame
+  interpolation, restore, depth and face always run on TensorRT/CUDA). There is no
+  Vulkan backend.
 
 ### About
 Version info and a manual *Check for updates* button (update channel not yet
@@ -156,6 +186,10 @@ the UI tooltips. Full audit with verification dates: [docs/licenses.md](licenses
 | Cyte V1 SuperUltraCompact | arch Apache-2.0; **weights CC BY-NC 4.0 ⚠️** | TRT + CUDA | Ultra-light (fastest of the lineup). |
 | OpenProteus Compact i2 | arch Apache-2.0; weights personal use | TRT + CUDA | Good speed/quality balance. |
 | Real-ESRGAN x4plus | code BSD-3; **weights non-commercial ⚠️** | TRT + CUDA | Live-action default (x4 model, run at 2×). Battle-tested SR+denoise. |
+| HAT x4 | Apache-2.0 / MIT (XPixelGroup) | CUDA (ONNX/TRT fallback) | Hybrid Attention Transformer — strongest detail/texture reconstruction; slowest frame model. |
+| SwinIR x4 | Apache-2.0 (JingyunLiang) | CUDA (ONNX/TRT fallback) | Swin transformer restoration; robust against ringing on compressed sources. |
+| VRT x4 / RVRT x4 | BSD-3 (JingyunLiang) | CUDA only | Temporal video-restoration transformers — run windowed over the clip (VRT window 6 frames overlap 2, RVRT 16/4); slow, clip-level temporal consistency. |
+| BasicVSR++ x4 | Apache-2.0 (OpenMMLab) | CUDA only | Recurrent video-restoration model, windowed (16 frames, overlap 4). |
 | SeedVR2-3B *(experimental)* | Apache-2.0 (ByteDance) | CUDA only | One-step diffusion video restoration transformer — runs temporal clips through a Video-VAE + NaDiT denoise with wavelet color-fix blending onto the input frames. Highest quality/detail but heavy (~14 GB weights across 4 files, ≥12 GiB free VRAM; slowest of the lineup). See [docs/seedvr2.md](seedvr2.md) for how it works and its status. |
 
 **Frame interpolation**
@@ -166,10 +200,20 @@ the UI tooltips. Full audit with verification dates: [docs/licenses.md](licenses
 | GMFSS | code MIT; **weights unlicensed ⚠️** | CUDA only | Experimental, anime-oriented quality; ~4× slower than RIFE per call. |
 | M2M | **Adobe Research License (non-commercial) ⚠️** | CUDA only | Experimental; slowest per call but its per-pair flow reuse makes it efficient at high multipliers (4×–8×). |
 | AMT-S / AMT-L (CVPR'23) | code CC BY-NC 4.0; weights CC BY-NC-SA 4.0 ⚠️ | CUDA only | Experimental anime/large-motion interpolator (all-pairs multi-field transforms). S = fast default, L = higher quality/slower. No TensorRT path (correlation volume + warp aren't exportable); fp16 below UHD / fp32 above. |
+| EMA-VFI (CVPR'23) | MIT / Apache-2.0 | CUDA only | Inter-frame cross-attention transformer for large motion; safetensors weights, fp16 below UHD / fp32 above. |
+| FILM (ECCV'22) | Apache-2.0 (Google Research) | CUDA only (PyTorch TorchScript) | Large-motion feature-pyramid interpolator. Official `film_net_fp16.pt`: fp16 on GPU — measured 2.9 GiB peak at 1080p, 5.1 GiB at 1440p, 11.3 GiB at 4K. Automatically tiles (64-px tiles, feathered blend) when free VRAM is below the estimate or on CUDA OOM. Slowest per pair. |
 
 **Artifact repair (used internally by the QA stage)**: SCUNet (Apache-2.0 arch,
 personal-use weights) and deepDeband-f (BSD-3 + MIT archs, personal-use weights);
 both auto-download on first use when AI repairs are enabled.
+
+**Face restoration** (optional stage, uses YuNet detection + a restoration model)
+
+| Model | License | Backend | Notes |
+|---|---|---|---|
+| CodeFormer (NeurIPS 2022) | **S-Lab License 1.0 — non-commercial ⚠️** | CUDA | Default. Official `codeformer.pth` (515/515 keys strict load). Fidelity knob w: 0 = maximum prior restoration, 1 = closest to input. |
+| GFPGAN v1.4 | Apache-2.0 (Tencent ARC) | CUDA | StyleGAN2 clean generator, official `GFPGANv1.4.pth` (285/285 keys strict load). |
+| YuNet (detector) | Apache-2.0 (OpenCV Zoo) | OpenCV DNN (CPU) | Face detection for alignment; bundled or fetched via the manifest. |
 
 **Depth maps**: Limbo v1/v2 (**CC BY-NC 4.0 ⚠️**, anime finetunes), Depth-Anything
 V2 Small and Depth-Anything-3 small/base (Apache-2.0).
@@ -183,6 +227,7 @@ For an input `myvideo.mp4` you get, next to the original:
 | `myvideo_enhanced.mp4` | The enhanced video (H.265 10-bit by default) with audio passthrough. A numeric suffix (`_enhanced_1`) avoids overwriting existing files. |
 | `myvideo_report.json` / `.png` | Artifact report (machine-readable + image). |
 | `myvideo_depth.mp4` or `myvideo_depth/` | Depth map output, only when depth generation is enabled. |
+| `myvideo_3d.mp4` | 2D-to-3D stereoscopic output (SBS / Over-Under / anaglyph), only when stereoscopy is enabled. |
 
 ## Performance notes
 

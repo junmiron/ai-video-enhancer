@@ -5,13 +5,15 @@ interpolation, and then **automatically detects artifacts introduced by the
 upscale/interpolation and repairs them** — with a friendly UI and a transparent
 artifact report. Personal-use Windows app for NVIDIA GPUs (CUDA + TensorRT).
 
-## Status: v1 beta shipped (M0–M10 complete)
+## Status: v1 beta — M0–M12 code-complete (394 unit tests passing; 1 known GPU depth test failing, see [HANDOFF.md](<HANDOFF.md>))
 
 | Document | Purpose |
 |---|---|
 | [docs/user-guide.md](<docs/user-guide.md>) | **Start here** — presets, settings, reading the artifact report, models & licenses, troubleshooting |
 | [docs/design.md](<docs/design.md>) | Product design, architecture, model selection, artifact system, UI/UX |
 | [docs/plan.md](<docs/plan.md>) | Phased implementation plan with milestones and acceptance criteria (progress log at the bottom) |
+| [docs/design-v2.md](<docs/design-v2.md>) · [docs/plan-v2.md](<docs/plan-v2.md>) · [docs/specs.md](<docs/specs.md>) | M11/M12 capabilities: modern transformer SR/FI models, widescreen expansion, 2D-to-3D stereoscopy, face restoration, inference backends (specs carry the measured numbers) |
+| [HANDOFF.md](<HANDOFF.md>) | State for the next contributor: environment facts, hard constraints, what is verified vs pending |
 | [docs/licenses.md](<docs/licenses.md>) | License audit: per-model weight/arch tables + verification dates |
 | [docs/seedvr2.md](<docs/seedvr2.md>) | SeedVR2 diffusion video upscaler — how it works and its current status (experimental) |
 | [docs/benchmarks.md](<docs/benchmarks.md>) | Measured throughput tables (auto-updated snapshot + per-milestone findings); re-run with `python tools/bench_all.py` |
@@ -28,26 +30,44 @@ output on top.
 ## What's in the box (v1)
 
 - **Upscale**: ShuffleCUGAN x2, Fallin soft/strong, SPAN V2, Cyte V1, OpenProteus
-  Compact i2 (anime), Real-ESRGAN x4plus (live action) — TensorRT fp16 with
-  PyTorch-CUDA fallback, automatic tiled mode as a VRAM safety valve. Integer-power
-  targets beyond a model's native scale (e.g. ×4 on an ×2 model) are reached by
-  **cascading AI passes** — no plain resampling in between.
+  Compact i2 (anime), Real-ESRGAN x4plus (live action), HAT x4 and SwinIR x4
+  (transformers) — TensorRT fp16 with PyTorch-CUDA fallback, automatic tiled mode
+  as a VRAM safety valve. Integer-power targets beyond a model's native scale
+  (e.g. ×4 on an ×2 model) are reached by **cascading AI passes** — no plain
+  resampling in between; a **second configurable pass** (model + scale) is
+  selectable in Settings, and passes spool to disk + unload between stages so
+  they never co-reside in VRAM.
+- **Temporal video-restoration SR** (clip models, CUDA): VRT x4, RVRT x4 and
+  BasicVSR++ x4 run windowed over the clip (linear overlap crossfade, 64-px
+  aligned padding) — bounded memory, no per-clip full-length buffering.
 - **Experimental diffusion video upscaler**: SeedVR2-3B (ByteDance, Apache-2.0) —
   a one-step diffusion restoration transformer that runs the whole temporal clip
   through a Video-VAE + NaDiT denoise with wavelet color-fix blending onto the
   input frames. CUDA-only (no TensorRT path); ~14 GB weights across 4 files,
-  ≥12 GiB free VRAM; GPU-verified on first-run tests. See
-  [docs/seedvr2.md](<docs/seedvr2.md>) for how it works and its status.
-- **Frame interpolation**: RIFE 4.25 family (Lite/Balanced/Heavy), GMFSS, M2M and
-  AMT-S / AMT-L (CVPR'23) — scene-cut protection, de-duplication of held frames,
-  any multiplier (target-FPS or fixed ×).
+  ≥12 GiB free VRAM. See [docs/seedvr2.md](<docs/seedvr2.md>).
+- **Frame interpolation**: RIFE 4.25 family (Lite/Balanced/Heavy), GMFSS, M2M,
+  AMT-S / AMT-L (CVPR'23), EMA-VFI and **FILM** (ECCV'22, official TorchScript
+  checkpoint: fp16 on GPU, 4K peak ~11.3 GiB, automatic 64-px tiled fallback when
+  free VRAM is short) — scene-cut protection, de-duplication of held frames, any
+  multiplier (target-FPS or fixed ×).
+- **Face restoration** (optional): YuNet detection + FFHQ alignment, then
+  **CodeFormer** (default, S-Lab licence ⚠️) or **GFPGAN v1.4** — restoration
+  strength slider (1.0 = full model output), official checkpoints loaded strictly.
+- **Widescreen expansion** (4:3 / 1:1 / vertical → 16:9 or 21:9): smart anamorphic
+  (exact 1:1 centre plateau, geometry-capped, smooth edge stretch), ambient
+  outfill (blurred dimmed wings) or mirror outfill (reflected wings, feathered seam).
+- **2D-to-3D stereoscopy** (with the depth pass): DIBR left/right views →
+  Half/Full SBS, Half/Full Over-Under or Red-Cyan anaglyph (Dubois / half-colour),
+  adjustable separation and convergence, Telea/edge-fill disocclusion inpainting.
 - **Artifact QA** (the differentiator): detects flicker, ghosting, banding,
   halo/ringing, line-art drift, color drift and regression frames after the AI
   stages; applies targeted repairs (incl. SCUNet + deepDeband-f AI models),
   re-measures to verify each fix, and writes a JSON/PNG report.
 - **Depth maps** (optional post-pass): Limbo v1/v2 (anime streaming),
   Depth-Anything V2 Small, experimental Depth-Anything-3 small/base → 10-bit
-  grayscale MP4 or lossless PNG sequence.
+  grayscale MP4 or lossless PNG sequence, or 3D stereoscopy output.
+- **Inference backends**: Auto (TensorRT → PyTorch-CUDA), TensorRT, PyTorch-CUDA,
+  and ONNX Runtime for super-resolution frame models only. No Vulkan backend.
 - **UI**: PySide6 dark theme — queue + presets, per-stage progress with VRAM/RAM
   meters and live log, before/after preview with artifact markers, report view.
 

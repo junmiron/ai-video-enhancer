@@ -110,7 +110,7 @@ class PipelineConfig:
     stereo_inpaint: str = "fast"
 
     # Hardware acceleration / inference backend preference
-    inference_backend: str = "auto"  # auto | tensorrt | cuda | onnx | vulkan
+    inference_backend: str = "auto"  # auto | tensorrt | cuda | onnx (SR only)
 
     @classmethod
     def from_settings(cls, s: Settings) -> "PipelineConfig":
@@ -379,11 +379,13 @@ def _fps_to_str(fps: float) -> str:
 def build_stage_chain(cfg: PipelineConfig) -> list[Stage]:
     """Assemble the stage chain (design.md §3.1).
 
-    Default order is TAS-proven and speed-first: interpolate -> upscale -> QA —
-    RIFE runs at source resolution, which is dramatically cheaper than at the
-    upscaled target. ``sr_first`` swaps the first two stages (upscale ->
-    interpolate) for maximum motion detail on live-action content; QA always
-    stays last so it sees the final frames and can compare against the original.
+    Order: [widescreen] -> (interpolate -> upscale | upscale -> interpolate) ->
+    [face restore] -> QA.  The default FI-first order is TAS-proven and
+    speed-first: RIFE runs at source resolution, which is dramatically cheaper
+    than at the upscaled target.  ``sr_first`` swaps the first two stages for
+    maximum motion detail on live-action content.  Face restoration runs after
+    the upscale stages (it wants the upscaled faces); QA always stays last so it
+    sees the final frames and can compare against the original.
     """
     if cfg.stage_order not in ("fi_first", "sr_first"):
         raise ValueError(f"Unknown stage order: {cfg.stage_order!r} (expected 'fi_first' or 'sr_first')")

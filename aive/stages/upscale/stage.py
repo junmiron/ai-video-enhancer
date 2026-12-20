@@ -60,7 +60,7 @@ class SRPassConfig:
 
     model: str = "shufflecugan_x2"
     scale: int | None = None
-    backend: str = "auto"  # auto | tensorrt | cuda | onnx | vulkan
+    backend: str = "auto"  # auto | tensorrt | cuda | onnx
 
 
 @dataclass
@@ -71,7 +71,7 @@ class UpscaleConfig:
     model: str = "shufflecugan_x2"  # registry name (primary / pass 1)
     scale: int | None = None  # target output scale; None -> the model's native scale
     passes: list[SRPassConfig] = field(default_factory=list)  # staged multi-pass sequence
-    backend: str = "auto"  # auto | tensorrt | cuda | onnx | vulkan
+    backend: str = "auto"  # auto | tensorrt | cuda | onnx
 
 
 class SRRunner:

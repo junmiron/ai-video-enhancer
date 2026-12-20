@@ -2,6 +2,13 @@
 
 Contract: all runners take NCHW float32 numpy input and return NCHW float32
 numpy output. Model adapters handle normalization/denormalization around this.
+
+No Vulkan/ncnn runner: the only Python binding for nihui's rife-ncnn-vulkan
+(``rife-ncnn-vulkan-python``, last release 1.2.1) is sdist-only (needs the Vulkan
+SDK + SWIG + MSVC to build), exposes ``Rife(gpuid, model).process(PIL, PIL)`` at
+the t=0.5 midpoint only (no timestep, no rife-v4.25 weights), and so cannot
+honour this app's ``runner(img0, img1, t)`` contract.  Removing the UI option
+was the honest fix (see docs/specs.md, Spec 6: Inference Backends).
 """
 from __future__ import annotations
 
@@ -57,21 +64,4 @@ class ONNXRunner:
         inp = {self.input_name: np.ascontiguousarray(x_nchw_f32, dtype=np.float32)}
         out = self.session.run([self.output_name], inp)[0]
         return out
-
-
-class VulkanRIFERunner:
-    """Hardware-accelerated Vulkan runner for RIFE models via NCNN."""
-
-    def __init__(self, gpuid: int = 0, model_version: str = "rife-v4.25"):
-        try:
-            import rife_ncnn_vulkan_python as rnv
-            self.rnv = rnv
-            self.rife = rnv.RIFE(gpuid=gpuid, model=model_version)
-            log.info("VulkanRIFERunner initialized (GPU %d, model %s)", gpuid, model_version)
-        except Exception as exc:
-            raise RuntimeError(f"Failed to initialize Vulkan RIFE runner: {exc}") from exc
-
-    def infer(self, img0_rgb_u8: np.ndarray, img1_rgb_u8: np.ndarray, t: float = 0.5) -> np.ndarray:
-        # rife-ncnn-vulkan accepts and returns RGB uint8 numpy images
-        return self.rife.process(img0_rgb_u8, img1_rgb_u8, timestep=t)
 

@@ -45,7 +45,7 @@ class InterpolateConfig:
     target_fps: float | None = None  # e.g. 60.0 — wins over multiplier when set
     multiplier: int | None = None  # e.g. 2, 3, 4
     dedup_threshold: float = 0.0  # mean abs diff (0..1); 0 disables de-duplication
-    backend: str = "auto"  # auto | tensorrt | cuda | onnx | vulkan
+    backend: str = "auto"  # auto | tensorrt | cuda (onnx is SR-only)
 
     def ratio(self, source_fps: float) -> tuple[int, int]:
         """(factor_num, factor_den) for gap_plan given the source fps."""
@@ -89,29 +89,28 @@ class RIFERunner:
 
         self._trt_runner = None
         self._torch_model = None
-        self._vulkan_runner = None
 
-        if backend == "vulkan":
-            try:
-                from ...inference.backend import VulkanRIFERunner
-                self._vulkan_runner = VulkanRIFERunner(model_version="rife-v4.25")
-                log.info("RIFE Vulkan runner ready (%s)", self.variant)
-            except Exception as exc:
-                log.warning("Vulkan RIFE unavailable (%s); falling back to PyTorch-CUDA.", exc)
+        # Frame interpolation has two real backends: TensorRT and PyTorch-CUDA.
+        # "onnx" exists only for SR frame models (SRRunner); there is no Vulkan
+        # path (see aive/inference/backend.py).
+        if backend not in ("auto", "tensorrt", "cuda"):
+            log.info(
+                "Inference backend %r is not available for frame interpolation; using PyTorch-CUDA.", backend
+            )
 
-        if self._vulkan_runner is None and (backend == "tensorrt" or (backend == "auto" and use_trt)):
+        if backend == "tensorrt" or (backend == "auto" and use_trt):
             try:
                 self._build_trt(weights_path)
             except Exception as exc:  # pragma: no cover - TRT build edge cases
                 log.warning("TRT engine unavailable for RIFE (%s); falling back to PyTorch-CUDA.", exc)
 
-        if self._vulkan_runner is None and self._trt_runner is None:
+        if self._trt_runner is None:
             dtype = torch.float32 if self.uhd else torch.float16
             self._torch_model = load_rife(self.variant, weights_path, device="cuda", dtype=dtype).eval()
 
     def unload(self) -> None:  # noqa - cleanup must never fail a job.
         """Move the model off GPU and drop references so VRAM can be reused by later stages."""
-        for name in ("_trt_runner", "_torch_model", "_vulkan_runner"):
+        for name in ("_trt_runner", "_torch_model"):
             obj = getattr(self, name, None)
             if obj is not None:
                 try:  # noqa
@@ -155,8 +154,6 @@ class RIFERunner:
 
     def __call__(self, img0: np.ndarray, img1: np.ndarray, t: float) -> np.ndarray:
         """Interpolate one frame between HWC uint8 frames at timestep t in (0,1)."""
-        if self._vulkan_runner is not None:
-            return self._vulkan_runner.infer(img0, img1, t)
         if self._trt_runner is not None:
             out = self._run_trt(img0, img1, t)
         else:

@@ -12,8 +12,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": true
+        "onnx": true
       },
       "license": "arch MIT (bilibili); weights personal use (TAS mirror)",
       "recommended_for": "anime upscaling default",
@@ -31,8 +30,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": true
+        "onnx": true
       },
       "license": "code BSD-3; weights non-commercial",
       "recommended_for": "live action / general (Live Action preset default)",
@@ -50,8 +48,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": true
+        "onnx": true
       },
       "license": "arch MIT (bilibili Real-CUGAN family); weights personal use (TAS mirror)",
       "recommended_for": "anime x2 - softer detail retention",
@@ -69,8 +66,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": true
+        "onnx": true
       },
       "license": "arch MIT (bilibili Real-CUGAN family); weights personal use (TAS mirror)",
       "recommended_for": "anime x2 - stronger detail/sharpness",
@@ -88,8 +84,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": true
+        "onnx": true
       },
       "license": "arch Apache-2.0 (umzi2/traiNNer-redux; Conv3XC from TArdelean/DynamicConvolution MIT); weights personal use (TAS mirror)",
       "recommended_for": "anime x2 - SPAN family, higher quality than CUGAN-class models",
@@ -126,8 +121,7 @@
       "backends": {
         "tensorrt": false,
         "cuda": true,
-        "onnx": false,
-        "vulkan": false
+        "onnx": false
       },
       "license": "Apache-2.0 (ByteDance SeedVR code + weights)",
       "recommended_for": "experimental: highest-quality anime upscaling - one-step video diffusion restoration (slowest; x2-x4)",
@@ -146,8 +140,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": true
+        "onnx": true
       },
       "license": "arch Apache-2.0 (BasicSR family); weights CC BY-NC 4.0 (NevermindNilas/Ai-models) - NON-COMMERCIAL only ⚠️",
       "recommended_for": "anime x2 - ultra-light compact model, fastest of the lineup",
@@ -165,8 +158,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": true
+        "onnx": true
       },
       "license": "arch Apache-2.0 (umzi2/traiNNer-redux); weights personal use (TAS mirror)",
       "recommended_for": "anime x2 - compact model with a good speed/quality balance",
@@ -185,8 +177,7 @@
       "backends": {
         "tensorrt": false,
         "cuda": true,
-        "onnx": true,
-        "vulkan": false
+        "onnx": true
       },
       "license": "Apache-2.0 / MIT (XPixelGroup)",
       "recommended_for": "modern transformer super-resolution (CVPR 2023) - superior detail reconstruction",
@@ -204,8 +195,7 @@
       "backends": {
         "tensorrt": false,
         "cuda": true,
-        "onnx": true,
-        "vulkan": false
+        "onnx": true
       },
       "license": "Apache-2.0 (JingyunLiang/SwinIR)",
       "recommended_for": "Swin Transformer super-resolution - artifact-free restoration",
@@ -223,8 +213,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": true
+        "onnx": false
       },
       "license": "MIT",
       "recommended_for": "default frame interpolation (all content)",
@@ -243,8 +232,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": true
+        "onnx": false
       },
       "license": "MIT (Practical-RIFE); weights mirrored by TAS-Models-Host",
       "recommended_for": "highest-quality interpolation; ~2x the compute of default RIFE 4.25",
@@ -262,8 +250,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": true
+        "onnx": false
       },
       "license": "MIT",
       "recommended_for": "fast interpolation; slightly lower quality than default RIFE 4.25",
@@ -281,8 +268,7 @@
       "backends": {
         "tensorrt": false,
         "cuda": true,
-        "onnx": false,
-        "vulkan": false
+        "onnx": false
       },
       "license": "Adobe Research License (non-commercial research only; no redistribution) ⚠️",
       "recommended_for": "experimental: efficient at high multipliers (4x-8x) - motion estimated once per pair",
@@ -301,8 +287,7 @@
       "backends": {
         "tensorrt": false,
         "cuda": true,
-        "onnx": false,
-        "vulkan": false
+        "onnx": false
       },
       "license": "code MIT (GMFSS_Fortuna, 98mxr); weights: no license file upstream ⚠️ (personal use only)",
       "recommended_for": "experimental: anime-oriented interpolation; TAS's best-maintained community variant",
@@ -328,8 +313,7 @@
       "backends": {
         "tensorrt": false,
         "cuda": true,
-        "onnx": false,
-        "vulkan": false
+        "onnx": false
       },
       "license": "code CC BY-NC 4.0 (MCG-NKU/AMT); weights CC BY-NC-SA 4.0 ⚠️",
       "recommended_for": "experimental: strong anime / large-motion interpolation; fast AMT variant (start here)",
@@ -348,8 +332,7 @@
       "backends": {
         "tensorrt": false,
         "cuda": true,
-        "onnx": false,
-        "vulkan": false
+        "onnx": false
       },
       "license": "code CC BY-NC 4.0 (MCG-NKU/AMT); weights CC BY-NC-SA 4.0 ⚠️",
       "recommended_for": "experimental: higher-quality large-motion interpolation; larger/slower AMT variant",
@@ -369,8 +352,7 @@
       "backends": {
         "tensorrt": false,
         "cuda": true,
-        "onnx": false,
-        "vulkan": false
+        "onnx": false
       },
       "license": "MIT / Apache-2.0 (MCG-NJU / WAS)",
       "recommended_for": "modern transformer frame interpolation (CVPR 2023) - inter-frame cross-attention for large non-linear motion",
@@ -389,8 +371,7 @@
       "backends": {
         "tensorrt": false,
         "cuda": true,
-        "onnx": false,
-        "vulkan": false
+        "onnx": false
       },
       "license": "Apache-2.0 (Google Research)",
       "recommended_for": "large-motion frame interpolation (ECCV 2022) — cascaded feature pyramids for extreme displacement",
@@ -408,8 +389,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": false
+        "onnx": false
       },
       "license": "arch Apache-2.0 (cszn/SCUNet); weights personal use (TAS mirror of KAIR v1.0)",
       "recommended_for": "AI flicker/noise repair in the artifact-QA stage",
@@ -427,8 +407,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": false
+        "onnx": false
       },
       "license": "arch BSD-3 (pytorch-CycleGAN-and-pix2pix) + MIT (RaymondLZhou/deepDeband); weights personal use (TAS mirror)",
       "recommended_for": "AI banding repair in the artifact-QA stage",
@@ -446,8 +425,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": false
+        "onnx": false
       },
       "license": "Apache-2.0 (Depth-Anything-V2)",
       "recommended_for": "general-purpose depth maps (per-frame; all content types)",
@@ -465,8 +443,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": false
+        "onnx": false
       },
       "license": "weights CC BY-NC 4.0 + TAS commercial grant (NevermindNilas/Ai-models) - mark NC in UI ⚠️; personal use OK per project decision D3",
       "recommended_for": "anime depth maps — temporally consistent video streaming",
@@ -484,8 +461,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": false
+        "onnx": false
       },
       "license": "weights CC BY-NC 4.0 + TAS commercial grant (NevermindNilas/Ai-models) - mark NC in UI ⚠️; personal use OK per project decision D3",
       "recommended_for": "anime depth maps — default (newer finetune, recommended)",
@@ -503,8 +479,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": false
+        "onnx": false
       },
       "license": "Apache-2.0 (Depth-Anything-3)",
       "recommended_for": "experimental: temporally consistent video depth (general content)",
@@ -523,8 +498,7 @@
       "backends": {
         "tensorrt": true,
         "cuda": true,
-        "onnx": true,
-        "vulkan": false
+        "onnx": false
       },
       "license": "Apache-2.0 (Depth-Anything-3)",
       "recommended_for": "experimental: highest-quality video depth in the lineup (slower than small)",
@@ -544,8 +518,7 @@
       "backends": {
         "tensorrt": false,
         "cuda": true,
-        "onnx": false,
-        "vulkan": false
+        "onnx": false
       },
       "license": "BSD-3-Clause (JingyunLiang/VRT)",
       "recommended_for": "state-of-the-art video restoration transformer with mutual temporal self-attention",
@@ -564,8 +537,7 @@
       "backends": {
         "tensorrt": false,
         "cuda": true,
-        "onnx": false,
-        "vulkan": false
+        "onnx": false
       },
       "license": "BSD-3-Clause (JingyunLiang/RVRT)",
       "recommended_for": "fast recurrent video restoration transformer with guided deformable attention",
@@ -584,8 +556,7 @@
       "backends": {
         "tensorrt": false,
         "cuda": true,
-        "onnx": false,
-        "vulkan": false
+        "onnx": false
       },
       "license": "Apache-2.0 (OpenMMLab / Kelvin Chan)",
       "recommended_for": "second-order grid propagation and flow-guided deformable alignment for video SR",
@@ -603,8 +574,7 @@
       "backends": {
         "tensorrt": false,
         "cuda": true,
-        "onnx": true,
-        "vulkan": false
+        "onnx": false
       },
       "license": "Apache-2.0 (OpenCV Zoo)",
       "recommended_for": "ultra-fast lightweight 5-point facial landmark and bounding box detector",
@@ -622,8 +592,7 @@
       "backends": {
         "tensorrt": false,
         "cuda": true,
-        "onnx": false,
-        "vulkan": false
+        "onnx": false
       },
       "license": "Apache-2.0 (Tencent ARC)",
       "recommended_for": "alternative face restoration — generative facial prior (StyleGAN2 decoder)",
@@ -641,10 +610,9 @@
       "backends": {
         "tensorrt": false,
         "cuda": true,
-        "onnx": false,
-        "vulkan": false
+        "onnx": false
       },
-      "license": "S-Lab License (Zhou et al.)",
+      "license": "S-Lab License 1.0 (non-commercial research only) ⚠️ — official checkpoint from sczhou/CodeFormer",
       "recommended_for": "default face restoration — strong identity-preserving detail recovery",
       "notes": "CodeFormer (Zhou et al., NeurIPS 2022): discrete codebook lookup transformer. Arch vendored at aive/stages/face/_upstream/codeformer_arch.py; official checkpoint loads strictly (515/515 keys, weights_only=True). Native fidelity knob w: 0 = maximum prior restoration, 1 = closest to input."
     }

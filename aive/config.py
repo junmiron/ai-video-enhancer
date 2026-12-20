@@ -100,7 +100,7 @@ class Settings:
     stereo_inpaint: str = "fast"
 
     # Hardware acceleration / inference backend preference:
-    # "auto" (TensorRT > CUDA), "tensorrt", "cuda", "onnx", "vulkan"
+    # "auto" (TensorRT > CUDA), "tensorrt", "cuda", "onnx" (SR frame models only)
     inference_backend: str = "auto"
 
     log_level: str = "INFO"

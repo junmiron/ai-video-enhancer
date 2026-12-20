@@ -82,3 +82,82 @@ def test_widescreen_stage_pipeline():
     assert len(processed) == 3
     for f in processed:
         assert f.shape == (1080, 1920, 3)
+
+
+# -- anamorphic (Superview) mapping math ----------------------------------------
+
+
+def test_anamorphic_plan_caps_plateau_by_geometry():
+    from aive.stages.widescreen.stage import anamorphic_plan
+
+    # 4:3 -> 16:9 (640 -> 856): q ~ 0.747.  With the 0.25 edge floor the largest
+    # 1:1 plateau is (2q - 1 - 0.25) / 0.75 ~ 0.326, so a 0.60 request is capped.
+    plan = anamorphic_plan(640, 856, center_safe_ratio=0.60)
+    assert plan["mode"] == "anamorphic"
+    assert 0.30 < plan["c"] < 0.35 and plan["c"] < 0.60
+    assert plan["p_edge"] == pytest.approx(0.25, abs=0.02)  # edge floor reached
+    assert plan["stretch"] >= 3.8
+
+    # a request at or below the cap is honoured exactly
+    plan2 = anamorphic_plan(640, 856, center_safe_ratio=0.20)
+    assert plan2["c"] == pytest.approx(0.20)
+    q = 639 / 855
+    assert plan2["p_edge"] == pytest.approx(2 * (q - 0.20) / 0.80 - 1)
+
+    # ratio too wide for any 1:1 centre (1:1 -> 21:9, 2.33x) -> uniform scaling
+    plan3 = anamorphic_plan(480, 1120, center_safe_ratio=0.50)
+    assert plan3["mode"] == "uniform"
+
+
+def test_anamorphic_xmap_is_one_to_one_in_centre_and_covers_the_frame():
+    from aive.stages.widescreen.stage import anamorphic_plan, anamorphic_xmap
+
+    w, W = 640, 856
+    plan = anamorphic_plan(w, W, 0.60)
+    xmap = anamorphic_xmap(w, W, 0.60)
+
+    assert xmap.shape == (W,)
+    assert xmap[0] == pytest.approx(0.0, abs=1e-4)
+    assert xmap[-1] == pytest.approx(w - 1, abs=1e-3)
+    assert np.all(np.diff(xmap) > 0), "mapping must be strictly monotone"
+    assert xmap.min() >= 0.0 and xmap.max() <= w - 1.0
+
+    d = np.diff(xmap)  # source px per target px
+    u_mid = np.abs(2.0 * (np.arange(W - 1) + 0.5) / (W - 1) - 1.0)
+    centre = u_mid < plan["c"] - 0.02
+    assert centre.sum() > 10
+    assert np.abs(d[centre] - 1.0).max() < 0.01, (
+        f"centre must be 1:1 (slope 1.0), got {d[centre].min():.3f}..{d[centre].max():.3f}"
+    )
+    edge = u_mid > 0.97
+    assert d[edge].max() <= 1.0
+    assert d[edge].mean() < 0.5, f"edges should stretch; slope {d[edge].mean():.3f}"
+
+
+def test_anamorphic_expand_keeps_centre_pixels_undistorted():
+    """Centre of the expanded frame is the source pixel at the same offset (1:1)."""
+    from aive.stages.widescreen.stage import anamorphic_plan, anamorphic_xmap
+
+    w, h = 640, 120
+    tw, th = compute_target_dimensions(w, h, 16.0 / 9.0)
+    ramp = np.tile(np.arange(w, dtype=np.float32) * (255.0 / (w - 1)), (h, 1))
+    img = np.stack([ramp, ramp, ramp], axis=-1).astype(np.uint8)
+
+    out = anamorphic_smart_expand(img, tw, th, center_safe_ratio=0.60)
+    assert out.shape == (th, tw, 3)
+
+    xmap = anamorphic_xmap(w, tw, 0.60)
+    plan = anamorphic_plan(w, tw, 0.60)
+    cx = (tw - 1) / 2.0
+    half_plateau = plan["c"] * (tw - 1) / 2.0
+    for off in (0.0, 5.0, 20.0, half_plateau - 4.0):
+        tx = int(round(cx + off))
+        src_col = (w - 1) / 2.0 + off  # 1:1 centre: same offset in the source
+        assert abs(float(xmap[tx]) - src_col) <= 1.0
+        assert abs(int(out[h // 2, tx, 0]) - int(img[h // 2, int(round(src_col)), 0])) <= 4
+
+
+def test_mirror_outfill_alias_is_the_implemented_mode():
+    from aive.stages.widescreen.stage import mirror_outfill_frame
+
+    assert generative_outpaint_frame is mirror_outfill_frame
