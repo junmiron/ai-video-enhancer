@@ -5,7 +5,7 @@ interpolation, and then **automatically detects artifacts introduced by the
 upscale/interpolation and repairs them** — with a friendly UI and a transparent
 artifact report. Personal-use Windows app for NVIDIA GPUs (CUDA + TensorRT).
 
-## Status: v1 beta — M0–M12 code-complete (407 unit tests passing; 1 known GPU depth test failing, see [HANDOFF.md](<HANDOFF.md>))
+## Status: v1 beta — M0–M12 code-complete (411 unit tests passing; 1 known GPU depth test failing, see [HANDOFF.md](<HANDOFF.md>))
 
 | Document | Purpose |
 |---|---|

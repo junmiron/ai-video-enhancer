@@ -35,8 +35,8 @@ License: Apache-2.0 (c) 2025 Bytedance Ltd. — see ``vendor/NOTICE.md``.
 from __future__ import annotations
 
 import gc
-import sys  # noqa: F401 - frozen check below (vendored tqdm bars disabled under console=False GUI builds)
 import logging
+import sys
 from pathlib import Path
 from typing import Sequence
 
@@ -44,9 +44,14 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 
-# Vendored SeedVR draws progress bars via stdlib ``tqdm``. Under the frozen GUI build there is no usable console,
-# and our own UI reports progress — disable vendor-side bars up front to avoid BrokenPipeError/ValueError on stdout writes.
-if getattr(sys, "frozen", False):
+# Vendored SeedVR draws progress bars via stdlib ``tqdm``, and our own UI reports
+# progress.  Disable vendor-side bars whenever there is no usable console: a
+# windowed exe (console=False) has sys.stdout/stderr None, and a spawn child of
+# one (the worker) inherits that.  Writing to a closed/absent stream used to
+# kill the pipeline with "'NoneType' object has no attribute 'write'".
+# (aive.logutil.ensure_std_streams() also points None streams at os.devnull;
+# this keeps the bars off entirely.)
+if sys.stdout is None or sys.stderr is None or getattr(sys, "frozen", False):
     try:
         from functools import wraps as _wraps
 

@@ -1,7 +1,7 @@
 # Handoff — AI Video Enhancer (for opencode / Hermes or any next agent)
 
 **Date:** 2026-12-20 · **Repo:** `D:\Code\ai-video-enhancer` · **Branch:** `main` · **Latest commits:** `bdb0f60`, `dcf0283` (+ the launcher/bootstrapper pass)
-**State in one line:** M0–M12 are code-complete on `main`; the unit suite is **407 passed, 1 failed** — the one failure is
+**State in one line:** M0–M12 are code-complete on `main`; the unit suite is **411 passed, 1 failed** — the one failure is
 the pre-existing `tests/test_depth_gpu.py::test_streaming_trt_vs_eager_acceptance` (fp16 streaming depth ONNX drifts
 3.85 % against a 2 % bar under TRT 11). `dist/` is stale (built before M11/M12) and not E2E-verified.
 

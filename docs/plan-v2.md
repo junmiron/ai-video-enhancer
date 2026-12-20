@@ -17,7 +17,7 @@
 | 4 | **2D-to-3D Stereoscopy (DAv3)** | Depth-Image-Based Rendering (DIBR): Half-SBS, Full-SBS, Red-Cyan Anaglyph (Dubois), Over-Under, with convergence, separation, and inpainting | `aive/stages/depth/stereo3d.py`<br>`aive/stages/depth/depth_pass.py`<br>`aive/stages/depth/writer.py`<br>`aive/stages/depth/chunk_stream.py` | ✅ Verified |
 | 5 | **Pipeline & Settings Integration** | Extensible stage chain in orchestrator; settings persistence in `aive/config.py` with filesystem sandbox resilience | `aive/config.py`<br>`aive/core/orchestrator.py` | ✅ Verified |
 | 6 | **GUI Controls** | PySide6 controls for Widescreen expansion and 2D-to-3D stereoscopic rendering | `aive/ui/pages/settings_page.py` | ✅ Verified |
-| 7 | **Test Suite** | Unit tests for 3D stereoscopy, widescreen transformations, transformer models, FILM, face restoration, frame spool, temporal windows, video-restoration SR, QA unload, backend/UI | `tests/test_stereo3d.py`<br>`tests/test_widescreen.py`<br>`tests/test_modern_models.py`<br>`tests/test_face_restoration.py`<br>`tests/test_frame_spool.py`<br>`tests/test_temporal_windows.py`<br>`tests/test_video_restoration_models.py` | ✅ 407 passed, 1 pre-existing failure (see below) |
+| 7 | **Test Suite** | Unit tests for 3D stereoscopy, widescreen transformations, transformer models, FILM, face restoration, frame spool, temporal windows, video-restoration SR, QA unload, backend/UI | `tests/test_stereo3d.py`<br>`tests/test_widescreen.py`<br>`tests/test_modern_models.py`<br>`tests/test_face_restoration.py`<br>`tests/test_frame_spool.py`<br>`tests/test_temporal_windows.py`<br>`tests/test_video_restoration_models.py` | ✅ 411 passed, 1 pre-existing failure (see below) |
 
 ---
 
@@ -59,7 +59,7 @@
 
 ### Phase 6: Automated Verification
 - Initial M11 verification: 43 tests in the new-module files passed.
-- **Full suite (2026-12-20):** `python -m pytest tests/ -q` → **407 passed, 1 failed**.
+- **Full suite (2026-12-20):** `python -m pytest tests/ -q` → **411 passed, 1 failed**.
   The single failure is pre-existing and unrelated to the v2 features:
   `tests/test_depth_gpu.py::test_streaming_trt_vs_eager_acceptance` — the fp16
   streaming depth ONNX drifts 3.85 % against a 2 % acceptance bar under TensorRT 11

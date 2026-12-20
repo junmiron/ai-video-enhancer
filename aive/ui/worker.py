@@ -274,6 +274,12 @@ def _make_sample(cmd: dict, evt_q) -> None:
 
 def worker_main(cmd_q, evt_q) -> None:  # noqa: C901 - command dispatch is inherently branchy
     """Entry point for the worker process. Blocks until shutdown."""
+    # Spawned from a windowed exe: stdout/stderr are None in this process, and any
+    # library that writes to them (tqdm in the vendored SeedVR sampler, a bare
+    # print) would crash with "'NoneType' object has no attribute 'write'".
+    from ..logutil import ensure_std_streams
+
+    ensure_std_streams()
     _install_log_handler(evt_q)
     stop = threading.Event()
     pending: list[dict] = []  # non-control commands that arrived mid-job
