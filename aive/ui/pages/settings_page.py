@@ -428,6 +428,19 @@ class SettingsPage(QWidget):
         gl.addLayout(arow2)
 
         arow_sr = QHBoxLayout()
+        arow_sr.addWidget(QLabel("Separator:"))
+        self.audio_separator_combo = QComboBox()
+        self.audio_separator_combo.addItem("Demucs htdemucs (4 stems)", "demucs")
+        self.audio_separator_combo.addItem("DeFormer-M (12 stems → 4 groups)", "deformer_m")
+        self.audio_separator_combo.addItem("DeFormer-S (12 stems → 4 groups, fastest)", "deformer_s")
+        self.audio_separator_combo.addItem("DeFormer paper (12 stems → 4 groups)", "deformer_paper")
+        self.audio_separator_combo.addItem("DeFormer paper + adv (12 stems → 4 groups)", "deformer_paper_adv")
+        self.audio_separator_combo.setToolTip(
+            "Stem separator for the separate_sr_* modes. Demucs htdemucs: 4 stems (vocals, drums, bass, other). "
+            "DeFormer (facebook/DeFormer, weights CC-BY-NC 4.0): 12 instrument stems folded into the same 4 groups; "
+            "all 12 individual stems are kept under stems/deformer/."
+        )
+        arow_sr.addWidget(self.audio_separator_combo)
         arow_sr.addWidget(QLabel("AudioSR model:"))
         self.audio_sr_model_combo = QComboBox()
         self.audio_sr_model_combo.addItem("basic — music / general (48 kHz)", "basic")
@@ -551,7 +564,7 @@ class SettingsPage(QWidget):
             self.ws_aspect_combo, self.ws_mode_combo, self.stereo_format_combo,
             self.face_model_combo, self.hdr_peak_combo,
             self.audio_mode_combo, self.audio_denoise_combo,
-            self.audio_sr_model_combo, self.audio_sr_steps_combo,
+            self.audio_sr_model_combo, self.audio_sr_steps_combo, self.audio_separator_combo,
         ):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
         for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin):
@@ -786,6 +799,7 @@ class SettingsPage(QWidget):
             self._set_combo_by_data(self.audio_denoise_combo, getattr(s, "audio_denoise", "rnnoise_sh"))
             self._set_combo_by_data(self.audio_sr_model_combo, getattr(s, "audio_sr_model", "basic"))
             self._set_combo_by_data(self.audio_sr_steps_combo, int(getattr(s, "audio_sr_steps", 50) or 50))
+            self._set_combo_by_data(self.audio_separator_combo, getattr(s, "audio_separator", "demucs"))
             self.audio_source_edit.setText(str(getattr(s, "audio_source", "") or ""))
             self.scene_cb.setChecked(bool(s.scene_split))
             self.keep_cb.setChecked(bool(s.keep_workspace))
@@ -820,6 +834,7 @@ class SettingsPage(QWidget):
             "audio_denoise": self.audio_denoise_combo.currentData() or "rnnoise_sh",
             "audio_sr_model": self.audio_sr_model_combo.currentData() or "basic",
             "audio_sr_steps": int(self.audio_sr_steps_combo.currentData() or 50),
+            "audio_separator": self.audio_separator_combo.currentData() or "demucs",
             "audio_source": (self.audio_source_edit.text().strip() or None),
             "scene_split": bool(self.scene_cb.isChecked()),
             "keep_workspace": bool(self.keep_cb.isChecked()),

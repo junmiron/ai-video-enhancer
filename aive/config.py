@@ -42,6 +42,7 @@ class Settings:
     audio_source: str | None = None  # external audio file instead of the video's own track
     audio_sr_model: str = "basic"  # AudioSR checkpoint for the separate_sr_* modes: basic | speech | none
     audio_sr_steps: int = 50  # AudioSR DDIM steps
+    audio_separator: str = "demucs"  # demucs | deformer_m | deformer_s | deformer_paper | deformer_paper_adv
 
     # Pipeline behavior
     scene_split: bool = True

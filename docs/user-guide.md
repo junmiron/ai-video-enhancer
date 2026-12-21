@@ -276,10 +276,17 @@ the audio track before the final mux:
 The last two modes run in their own venv (`engines/venv_audio`, Python 3.11 with
 torchaudio 2.10 and AudioSR's pinned numpy/transformers) — install once with
 `python engines/setup_engines.py audio` (about 5 GB venv + 2 × 6.2 GB AudioSR
-weights). "AudioSR model" picks `basic` (music / general), `speech` (voice only)
-or `none` (separate + 48 kHz resample only); "Steps" is the AudioSR DDIM step
-count (25 fast … 200 slow; 50 default). The separated stems are kept in the job
-store under `audio_enhanced_engine/stems/`.
+weights + 2 GB DeFormer checkpoints). **Separator** picks the stem separator:
+Demucs `htdemucs` (4 stems) or **DeFormer** (`facebook/DeFormer`: 12 instrument
+stems — drums, bass, vocals, piano, ac/e-guitar, wind, pitched percussion, keys,
+sitar, sfx, strings — folded into the same vocals/drums/bass/other groups; the 12
+individual stems are kept under `audio_enhanced_engine/stems/deformer/`).
+DeFormer-M is the default DeFormer checkpoint; DeFormer-S is the smallest/fastest,
+the two "paper" checkpoints are the models reported in the paper. **DeFormer
+weights are CC-BY-NC 4.0 (non-commercial).** "AudioSR model" picks `basic`
+(music / general), `speech` (voice only) or `none` (separate + 48 kHz resample
+only); "Steps" is the AudioSR DDIM step count (25 fast … 200 slow; 50 default).
+The separated stems are kept in the job store under `audio_enhanced_engine/stems/`.
 
 "External audio file" replaces the video's own audio track with another file
 (audio or video); with enhancement enabled that file is processed instead. Output

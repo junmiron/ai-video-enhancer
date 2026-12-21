@@ -95,15 +95,20 @@ code folder and weights (all gitignored), and the app runs it as a child process
 - **Audio engine** (`engines/venv_audio`, Python 3.11, torch/torchaudio 2.10 cu128,
   demucs 4.1, audiosr 0.0.7 + numpy 1.23.5 / librosa 0.9.2 / transformers 4.30.2):
   audio modes `separate_sr_remix` and `separate_sr_multichannel` call
-  `engines/helpers/engine_audio.py`: Demucs `htdemucs` stems (vocals, drums, bass,
-  other) → AudioSR (`basic` | `speech` | `none`, DDIM steps, one run per channel,
+  `engines/helpers/engine_audio.py`: stem separation — Demucs `htdemucs` (vocals,
+  drums, bass, other) or **DeFormer** (`facebook/DeFormer` 1.0.0, 12 stems folded
+  into the same 4 groups; `deformer_m.pt` default, also `deformer_s`,
+  `deformer_paper`, `deformer_paper_adv`; weights CC-BY-NC 4.0; all 12 stems kept
+  under `stems/deformer/`) → AudioSR (`basic` | `speech` | `none`, DDIM steps, one run per channel,
   output trimmed to the stem length at 48 kHz) → remix (stems summed, stereo) or
   multichannel (stems as channel pairs, 8-channel 7.1: FL/FR vocals, FC/LFE drums,
   BL/BR bass, SL/SR other). The app encodes AAC 256k/512k (`.m4a`, mp4) or FLAC
   (mkv) and stream-copies it into the final video; stems are kept under the job
   store (`audio_enhanced_engine/stems/`). Settings: `audio_sr_model`,
-  `audio_sr_steps`; manifest `audio` models `audiosr_basic`, `audiosr_speech`,
-  `demucs_htdemucs` (kind `engine`). The helper swaps `torchaudio.load` for a
+  `audio_sr_steps`, `audio_separator` (`demucs` | `deformer_m` | `deformer_s` |
+  `deformer_paper` | `deformer_paper_adv`); manifest `audio` models `audiosr_basic`,
+  `audiosr_speech`, `demucs_htdemucs`, `deformer_m`, `deformer_s`,
+  `deformer_paper`, `deformer_paper_adv` (kind `engine`). The helper swaps `torchaudio.load` for a
   soundfile reader (torchaudio ≥ 2.9 routes through TorchCodec) and keeps
   `torch.load` at `weights_only=True` with a pickle-error fallback for the
   official HF checkpoint.

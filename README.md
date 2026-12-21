@@ -73,8 +73,9 @@ output on top.
 - **Audio enhancement** (optional): RNNoise neural denoise (FFmpeg `arnndn`) or
   `afftdn`, 48 kHz soxr upsampling + air shelf, EBU R128 loudness — applied to the
   video's own track or an external audio file. Plus the **audio engine** (own venv
-  `engines/venv_audio`, `python engines/setup_engines.py audio`): **Demucs** splits
-  the audio into vocals / drums / bass / other, **AudioSR** super-resolves every
+  `engines/venv_audio`, `python engines/setup_engines.py audio`): **Demucs** (or
+  **DeFormer**, 12 instrument stems, CC-BY-NC weights) splits the audio into
+  vocals / drums / bass / other, **AudioSR** super-resolves every
   stem to 48 kHz, then the stems are summed back to stereo or written as an
   8-channel 7.1 multichannel track (one channel pair per stem).
 - **Artifact QA** (the differentiator): detects flicker, ghosting, banding,

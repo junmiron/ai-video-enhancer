@@ -54,6 +54,7 @@ class PipelineConfig:
     audio_source: str | None = None  # external audio file instead of the video's own track
     audio_sr_model: str = "basic"  # AudioSR checkpoint for separate_sr_* modes
     audio_sr_steps: int = 50  # AudioSR DDIM steps
+    audio_separator: str = "demucs"  # demucs | deformer_m | deformer_s | deformer_paper | deformer_paper_adv
     keep_workspace: bool = False
     # Stage order (design.md §3.1): fi_first (TAS-proven, fast) | sr_first (max motion detail).
     stage_order: str = "fi_first"
@@ -138,6 +139,7 @@ class PipelineConfig:
             audio_source=getattr(s, "audio_source", None),
             audio_sr_model=getattr(s, "audio_sr_model", "basic"),
             audio_sr_steps=int(getattr(s, "audio_sr_steps", 50) or 50),
+            audio_separator=getattr(s, "audio_separator", "demucs"),
             keep_workspace=s.keep_workspace,
             stage_order=s.stage_order,
             fi_enabled=s.fi_enabled,
@@ -307,7 +309,7 @@ class PipelineConfig:
         "output_codec", "crf", "container", "audio_passthrough", "keep_workspace",
         "hdr_enabled", "hdr_peak_nits",
         "audio_enhance_enabled", "audio_enhance_mode", "audio_denoise", "audio_source",
-        "audio_sr_model", "audio_sr_steps",
+        "audio_sr_model", "audio_sr_steps", "audio_separator",
         "depth_enabled", "depth_model", "depth_output", "depth_quality",
         "depth_window", "depth_post_upscale",
         "stereo_enabled", "stereo_format", "stereo_separation", "stereo_convergence", "stereo_inpaint",
@@ -728,6 +730,7 @@ def run_pipeline(
             acfg = AudioConfig(
                 enabled=True, mode=cfg.audio_enhance_mode, denoise=cfg.audio_denoise,
                 source=cfg.audio_source, sr_model=cfg.audio_sr_model, sr_steps=cfg.audio_sr_steps,
+                separator=cfg.audio_separator,
             )
             try:
                 enhanced = enhance_audio(

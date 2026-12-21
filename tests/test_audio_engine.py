@@ -98,6 +98,7 @@ def test_audio_settings_round_trip():
     from aive.config import DEFAULTS, Settings
 
     assert DEFAULTS["audio_sr_model"] == "basic" and DEFAULTS["audio_sr_steps"] == 50
+    assert DEFAULTS["audio_separator"] == "demucs"
     s = Settings(audio_enhance_enabled=True, audio_enhance_mode="separate_sr_remix",
                  audio_sr_model="speech", audio_sr_steps=100)
     assert s.audio_enhance_mode == "separate_sr_remix" and s.audio_sr_steps == 100
@@ -114,12 +115,16 @@ def test_ui_offers_audio_engine_modes(qapp):
     assert sr_models == ["basic", "speech", "none"]
     steps = [page.audio_sr_steps_combo.itemData(i) for i in range(page.audio_sr_steps_combo.count())]
     assert 50 in steps
+    seps = [page.audio_separator_combo.itemData(i) for i in range(page.audio_separator_combo.count())]
+    assert seps == ["demucs", "deformer_m", "deformer_s", "deformer_paper", "deformer_paper_adv"]
     page.audio_mode_combo.setCurrentIndex(modes.index("separate_sr_multichannel"))
     page.audio_sr_model_combo.setCurrentIndex(sr_models.index("speech"))
     page.audio_sr_steps_combo.setCurrentIndex(steps.index(100))
+    page.audio_separator_combo.setCurrentIndex(seps.index("deformer_m"))
     data = page.collect()
     assert data["audio_enhance_mode"] == "separate_sr_multichannel"
     assert data["audio_sr_model"] == "speech" and data["audio_sr_steps"] == 100
+    assert data["audio_separator"] == "deformer_m"
     page.deleteLater()
 
 
@@ -132,3 +137,92 @@ def qapp():
     from PySide6.QtWidgets import QApplication
 
     return QApplication.instance() or QApplication([])
+
+
+def _load_engine_audio_helper():
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "engines" / "helpers" / "engine_audio.py"
+    spec = importlib.util.spec_from_file_location("engine_audio_helper", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_deformer_separator_options_and_grouping():
+    assert ea.DEFAULT_SEPARATOR == "demucs"
+    assert ea.SEPARATORS["demucs"] == ("demucs", "")
+    assert ea.SEPARATORS["deformer_m"] == ("deformer", "deformer_m.pt")
+    assert set(ea.SEPARATORS) == {"demucs", "deformer_m", "deformer_s", "deformer_paper", "deformer_paper_adv"}
+    assert AudioConfig(mode="separate_sr_remix").separator == "demucs"
+
+    helper = _load_engine_audio_helper()
+    assert helper.DEFORMER_STEMS == (
+        "drums", "bass", "vocals", "piano", "ac_guitar", "e_guitar", "wind",
+        "pitched_perc", "keys", "sitar", "sfx", "strings",
+    )
+    stems = {name: i + 1.0 for i, name in enumerate(helper.DEFORMER_STEMS)}  # value = i+1
+    groups = helper.group_deformer_stems(stems)
+    assert set(groups) == {"vocals", "drums", "bass", "other"}
+    assert groups["vocals"] == 3.0 and groups["drums"] == 1.0 and groups["bass"] == 2.0
+    assert groups["other"] == sum(stems[n] for n in helper.DEFORMER_STEMS if n not in ("drums", "bass", "vocals"))
+
+
+def test_deformer_not_installed_hint_and_manifest(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIVE_ENGINES_DIR", str(tmp_path / "nope"))
+    assert ea.deformer_installed() is False
+    assert "setup_engines.py audio" in ea.deformer_hint()
+    for name in ("deformer_m", "deformer_s", "deformer_paper", "deformer_paper_adv"):
+        info = get_model(name, task="audio")
+        assert info.kind == "engine" and "CC-BY-NC" in info.license
+        assert cached_weights_path(info) is None
+
+
+def test_separate_and_enhance_passes_separator_args(tmp_path, monkeypatch):
+    import io as _io
+
+    seen = {}
+
+    class _FakeProc:
+        def __init__(self, cmd):
+            self.cmd = cmd
+            self.stdout = _io.StringIO("PROGRESS 0.5 working\nPROGRESS 1.0 done\n")
+
+        def wait(self):
+            return 0
+
+    def fake_popen(cmd, **kwargs):
+        seen["cmd"] = list(cmd)
+        out = Path(cmd[cmd.index("--out") + 1])
+        out.write_bytes(b"")  # placeholder wav: _encode is monkeypatched below
+        return _FakeProc(cmd)
+
+    monkeypatch.setattr(ea, "audio_engine_installed", lambda: True)
+    monkeypatch.setattr(ea, "deformer_installed", lambda: True)
+    monkeypatch.setattr(ea, "popen_hidden", fake_popen)
+    monkeypatch.setattr(ea, "_encode", lambda wav, out_base, container, channels: Path(str(out_base) + ".m4a"))
+
+    src = _tone(tmp_path / "in.wav")
+    cfg = AudioConfig(enabled=True, mode="separate_sr_remix", separator="deformer_m", sr_steps=25)
+    out = ea.separate_and_enhance(src, tmp_path / "enhanced", cfg, container="mp4")
+    assert out is not None and str(out).endswith(".m4a")
+    cmd = seen["cmd"]
+    assert cmd[cmd.index("--separator") + 1] == "deformer"
+    assert cmd[cmd.index("--deformer-model") + 1] == "deformer_m.pt"
+    assert cmd[cmd.index("--deformer-dir") + 1].endswith("deformer")
+    assert cmd[cmd.index("--mode") + 1] == "remix" and cmd[cmd.index("--sr-model") + 1] == "basic"
+    assert cmd[cmd.index("--steps") + 1] == "25"
+
+    # demucs: no deformer arguments
+    cfg2 = AudioConfig(enabled=True, mode="separate_sr_multichannel")
+    ea.separate_and_enhance(src, tmp_path / "enhanced2", cfg2, container="mkv")
+    cmd = seen["cmd"]
+    assert cmd[cmd.index("--separator") + 1] == "demucs" and "--deformer-model" not in cmd
+    assert cmd[cmd.index("--mode") + 1] == "multichannel"
+
+    # deformer selected but not installed -> clear hint, engine not started
+    monkeypatch.setattr(ea, "deformer_installed", lambda: False)
+    seen.clear()
+    with pytest.raises(RuntimeError, match="setup_engines.py audio"):
+        ea.separate_and_enhance(src, tmp_path / "enhanced3", cfg, container="mp4")
+    assert not seen

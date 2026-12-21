@@ -12,7 +12,7 @@ as child processes started by `aive/stages/upscale/engine_runner.py`.
 | `kandinsky_x2`, `kandinsky_x4` | Kandinsky-6-SR 2.0 (video) | `venv_kandinsky` (py3.12, torch 2.10 cu128, diffusers ≥0.42) | `apps/kandinsky/hf` (~17.5 GB) | MIT (weights: Kandinsky 6 licence) |
 | `kandinsky_imagesr_x2`, `kandinsky_imagesr_x4` | Kandinsky ImageSR 2.0 Flash (one-step per-frame image SR) | same `venv_kandinsky` (`kandinsky-image-sr` 1.2) | `apps/kandinsky/hf` (+4.3 GB) | MIT (FLUX.1-schnell VAE: Apache-2.0) |
 | `ltx25_x2` | LTX-2.5 upscale via WanGP | `venv_ltx` (py3.11, torch 2.10 cu130) | `apps/wangp` (models download on first use) | WanGP / LTX-2 Community licences |
-| audio modes `separate_sr_remix` / `separate_sr_multichannel` | Demucs 4.1 `htdemucs` + AudioSR 0.0.7 (`audiosr_basic`, `audiosr_speech`) | `venv_audio` (py3.11, torch 2.10 cu128 + torchaudio 2.10, numpy 1.23.5, transformers 4.30.2) | `apps/audio/hf` (2 × 6.2 GB AudioSR; Demucs `htdemucs` on first run) | MIT (AudioSR, Demucs) |
+| audio modes `separate_sr_remix` / `separate_sr_multichannel` | Separator: Demucs 4.1 `htdemucs` (4 stems) **or** DeFormer 1.0 (`deformer_m.pt` default; `deformer_s`, `deformer_paper`, `deformer_paper_adv`) — 12 stems folded into the same 4 groups; + AudioSR 0.0.7 (`audiosr_basic`, `audiosr_speech`) | `venv_audio` (py3.11, torch 2.10 cu128 + torchaudio 2.10, numpy 1.23.5, transformers 4.30.2) | `apps/audio/hf` (2 × 6.2 GB AudioSR) + `apps/audio/deformer` (4 checkpoints, 2.0 GB; sha256-checked) + Demucs `htdemucs` on first run | MIT (AudioSR, Demucs); **DeFormer weights CC-BY-NC 4.0 (non-commercial)** |
 
 One venv per engine on purpose: RelayVSR pins `diffusers==0.37.1`, VOSR pins
 `0.35.0`, Kandinsky needs `>=0.42.0`, and WanGP needs Python 3.11 + torchaudio +
@@ -81,6 +81,16 @@ the helper scripts always run from the app's own `engines/helpers/`.)
   DDIM runs per job; each run pads to a multiple of 5.12 s. The helper swaps
   `torchaudio.load` for soundfile (torchaudio ≥ 2.9 routes through TorchCodec) and
   clamps AudioSR's low-pass cutoff (scipy rejects `Wn == 1.0` on near-empty stems).
+- **DeFormer** (facebook/DeFormer, `deformer` 1.0.0 from GitHub @ `4799017`) is an
+  alternative separator for the same audio modes: 12 instrument stems
+  (drums, bass, vocals, piano, ac_guitar, e_guitar, wind, pitched_perc, keys,
+  sitar, sfx, strings) in one pass, 4 s windows at 44.1 kHz with overlap-add.
+  It is installed with `--no-deps` into `venv_audio` because it declares
+  `numpy>=1.24` while AudioSR pins `numpy<=1.23.5` (its code only needs torch,
+  torchaudio and soundfile). Stems fold into vocals / drums / bass / other for the
+  remix and multichannel outputs; all 12 individual stems are written to
+  `stems/deformer/<name>.wav` under the job store. The weights are **CC-BY-NC 4.0
+  (non-commercial)** — check that before using the output commercially.
 - Hugging Face downloads use plain HTTPS (`HF_HUB_DISABLE_XET=1` in the installer):
   the xet backend stalled on the 6 GB AudioSR checkpoint.
 

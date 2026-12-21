@@ -38,6 +38,19 @@ ENGINE_AUDIO_MODES = ("separate_sr_remix", "separate_sr_multichannel")
 AUDIOSR_MODELS = ("basic", "speech", "none")
 #: Demucs stems (htdemucs order).
 STEMS = ("vocals", "drums", "bass", "other")
+#: Stem separators: Demucs htdemucs, or DeFormer (facebook/DeFormer) checkpoints.
+#: DeFormer separates 12 stems, folded into the same 4 groups (vocals, drums, bass,
+#: other) for remix / multichannel; all 12 are kept under stems/deformer/.
+SEPARATORS: dict[str, tuple[str, str]] = {
+    "demucs": ("demucs", ""),
+    "deformer_m": ("deformer", "deformer_m.pt"),
+    "deformer_s": ("deformer", "deformer_s.pt"),
+    "deformer_paper": ("deformer", "deformer_paper.pt"),
+    "deformer_paper_adv": ("deformer", "deformer_paper_adv.pt"),
+}
+DEFAULT_SEPARATOR = "demucs"
+#: DeFormer checkpoint folder under engines/apps/audio.
+DEFORMER_DIRNAME = "deformer"
 
 
 def audio_engine_installed() -> bool:
@@ -53,6 +66,23 @@ def audio_engine_hint() -> str:
     return (
         "Audio engine (Demucs + AudioSR) is not installed. "
         "Run: python engines/setup_engines.py audio"
+    )
+
+
+def deformer_installed() -> bool:
+    """True when the DeFormer package and its default checkpoint are installed."""
+    python = engine_python("audio")
+    if not python.exists():
+        return False
+    sp = python.parent.parent / "Lib" / "site-packages"
+    ckpt = engines_dir() / "apps" / "audio" / DEFORMER_DIRNAME / "deformer_m.pt"
+    return (sp / "deformer").exists() and ckpt.exists()
+
+
+def deformer_hint() -> str:
+    return (
+        "DeFormer is not installed. Run: python engines/setup_engines.py audio "
+        "(installs the deformer package and its checkpoints)"
     )
 
 
@@ -106,6 +136,12 @@ def separate_and_enhance(
 
     multichannel = cfg.mode == "separate_sr_multichannel"
     stems = tuple(getattr(cfg, "stems", None) or STEMS)
+    separator = getattr(cfg, "separator", None) or DEFAULT_SEPARATOR
+    if separator not in SEPARATORS:
+        raise ValueError(f"Unknown audio separator {separator!r} (expected one of {list(SEPARATORS)})")
+    sep_kind, deformer_model = SEPARATORS[separator]
+    if sep_kind == "deformer" and not deformer_installed():
+        raise RuntimeError(deformer_hint())
     out_base = Path(out_base)
     work = out_base.parent / (out_base.name + "_engine")
     work.mkdir(parents=True, exist_ok=True)
@@ -123,14 +159,18 @@ def separate_and_enhance(
         "--in", str(source), "--out", str(wav),
         "--mode", "multichannel" if multichannel else "remix",
         "--stems", ",".join(stems),
+        "--separator", sep_kind,
         "--sr-model", getattr(cfg, "sr_model", "basic") or "basic",
         "--steps", str(int(getattr(cfg, "sr_steps", 50) or 50)),
         "--device", _device(),
         "--stems-dir", str(work / "stems"),
     ]
+    if sep_kind == "deformer":
+        cmd += ["--deformer-model", deformer_model, "--deformer-dir", str(app_dir / DEFORMER_DIRNAME)]
     log.info(
-        "Audio engine (%s): demucs htdemucs + AudioSR %s (%d steps) on stems %s -> %s",
-        cfg.mode, getattr(cfg, "sr_model", "basic"), int(getattr(cfg, "sr_steps", 50) or 50),
+        "Audio engine (%s): %s + AudioSR %s (%d steps) on stems %s -> %s",
+        cfg.mode, f"DeFormer {deformer_model}" if sep_kind == "deformer" else "demucs htdemucs",
+        getattr(cfg, "sr_model", "basic"), int(getattr(cfg, "sr_steps", 50) or 50),
         ",".join(stems), source,
     )
     proc = popen_hidden(

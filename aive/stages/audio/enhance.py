@@ -51,6 +51,7 @@ class AudioConfig:
     sr_model: str = "basic"  # AudioSR checkpoint: basic | speech | none
     sr_steps: int = 50  # AudioSR DDIM steps
     stems: tuple[str, ...] = ("vocals", "drums", "bass", "other")
+    separator: str = "demucs"  # demucs | deformer_m | deformer_s | deformer_paper | deformer_paper_adv
 
 
 def _escape_filter_path(path: str | Path) -> str:

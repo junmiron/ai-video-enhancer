@@ -5,8 +5,9 @@ Runs inside ``engines/venv_audio`` (Python 3.11, torch 2.10 + torchaudio 2.10,
 demucs 4.1, audiosr 0.0.7).  Used by the app's audio modes
 ``separate_sr_remix`` and ``separate_sr_multichannel``:
 
-  1. Demucs (``htdemucs``) separates the input into stems
-     (vocals, drums, bass, other).
+  1. Stem separation — either Demucs (``htdemucs``: vocals, drums, bass, other)
+     or DeFormer (facebook/DeFormer: 12 instrument stems folded into the same 4
+     groups; all 12 are kept under ``--stems-dir/deformer/``).
   2. AudioSR (``basic`` music/general or ``speech``) super-resolves every stem
      channel to 48 kHz (one DDIM run per channel).
   3. Output:
@@ -125,6 +126,45 @@ def _read_audio_48k_stereo(path: str):
     return t[:2].contiguous()
 
 
+#: DeFormer (facebook/DeFormer) 12 stems in output order and how they fold into the
+#: four processing groups the remix / multichannel modes use.
+DEFORMER_STEMS = (
+    "drums", "bass", "vocals", "piano", "ac_guitar", "e_guitar", "wind",
+    "pitched_perc", "keys", "sitar", "sfx", "strings",
+)
+DEFORMER_GROUPS = {
+    "vocals": ("vocals",),
+    "drums": ("drums",),
+    "bass": ("bass",),
+    "other": ("piano", "ac_guitar", "e_guitar", "wind", "pitched_perc", "keys", "sitar", "sfx", "strings"),
+}
+DEFORMER_MODELS = ("deformer_m.pt", "deformer_s.pt", "deformer_paper.pt", "deformer_paper_adv.pt")
+
+
+def group_deformer_stems(stems: dict) -> dict:
+    """Fold DeFormer's 12 stems into the 4 processing groups (vocals, drums, bass, other)."""
+    out = {}
+    for group, members in DEFORMER_GROUPS.items():
+        present = [stems[m] for m in members if m in stems]
+        if present:
+            out[group] = sum(present) if len(present) > 1 else present[0]
+    return out
+
+
+def separate_deformer(path: str, checkpoint: str, device: str):
+    """DeFormer 12-stem separation -> ({all 12 stems: tensor [2, N] @ 48 kHz}, 48000)."""
+    import torch
+    from deformer import Separator, load_model
+
+    t0 = time.time()
+    wav = _read_audio_48k_stereo(path)  # [2, N] float32 @ 48 kHz
+    model = load_model(checkpoint, device=device)
+    stems = Separator(model).separate(wav, SR_OUT)  # resamples to 44.1 kHz and back inside
+    stems = {k: v.detach().cpu().to(torch.float32).contiguous() for k, v in stems.items()}
+    log(f"deformer {os.path.basename(checkpoint)}: {len(stems)} stems in {time.time() - t0:.1f}s")
+    return stems, SR_OUT
+
+
 def separate(path: str, model: str, device: str):
     """Demucs separation -> ({stem: tensor [2, N]}, samplerate)."""
     import torch
@@ -180,6 +220,12 @@ def main() -> int:
     ap.add_argument("--out", required=True, help="output WAV (remix: stereo, multichannel: 2*len(stems) channels)")
     ap.add_argument("--mode", default="remix", choices=("remix", "multichannel"))
     ap.add_argument("--demucs", default="htdemucs", help="demucs model name or 'none'")
+    ap.add_argument("--separator", default="demucs", choices=("demucs", "deformer"),
+                    help="stem separator: Demucs htdemucs (4 stems) or DeFormer (12 stems)")
+    ap.add_argument("--deformer-model", dest="deformer_model", default="deformer_m.pt",
+                    help="DeFormer checkpoint file inside --deformer-dir")
+    ap.add_argument("--deformer-dir", dest="deformer_dir", default="",
+                    help="folder holding the DeFormer checkpoints (default: $AIVE_DEFORMER_DIR or ./deformer)")
     ap.add_argument("--stems", default="vocals,drums,bass,other")
     ap.add_argument("--sr-model", dest="sr_model", default="basic", choices=("basic", "speech", "none"))
     ap.add_argument("--steps", type=int, default=50)
@@ -193,13 +239,31 @@ def main() -> int:
     import soundfile as sf
 
     want_stems = [s.strip() for s in a.stems.split(",") if s.strip()]
-    progress(0.02, "demucs separation")
-    if a.demucs == "none":
-        stems = {"mix": _read_audio_48k_stereo(a.inp)}
-        sr = SR_OUT
+    if a.separator == "deformer":
+        ddir = a.deformer_dir or os.environ.get("AIVE_DEFORMER_DIR") or "deformer"
+        ckpt = os.path.join(ddir, a.deformer_model)
+        if not os.path.isfile(ckpt):
+            raise SystemExit(
+                f"DeFormer checkpoint not found: {ckpt} "
+                "(run: python engines/setup_engines.py audio, or pass --deformer-dir)"
+            )
+        progress(0.02, "deformer separation")
+        all_stems, sr = separate_deformer(a.inp, ckpt, a.device)
+        if a.stems_dir:
+            d = Path(a.stems_dir) / "deformer"
+            d.mkdir(parents=True, exist_ok=True)
+            for name, t in all_stems.items():
+                sf.write(str(d / f"{name}.wav"), t.numpy().T, sr, subtype="FLOAT")
+        stems = group_deformer_stems(all_stems)
+        stems = {k: v for k, v in stems.items() if k in want_stems} or stems
     else:
-        stems, sr = separate(a.inp, a.demucs, a.device)
-    stems = {k: v for k, v in stems.items() if k in want_stems} if a.demucs != "none" else stems
+        progress(0.02, "demucs separation")
+        if a.demucs == "none":
+            stems = {"mix": _read_audio_48k_stereo(a.inp)}
+            sr = SR_OUT
+        else:
+            stems, sr = separate(a.inp, a.demucs, a.device)
+            stems = {k: v for k, v in stems.items() if k in want_stems} or stems
     ordered = [s for s in want_stems if s in stems] or list(stems)
     if not ordered:
         raise SystemExit(f"no stems selected (available: {list(stems)})")

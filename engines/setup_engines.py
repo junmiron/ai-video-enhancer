@@ -81,6 +81,13 @@ KANDINSKY_IMAGESR_HF = "kandinskylab/Kandinsky-ImageSR-2.0-Flash"
 
 AUDIOSR_HF = ("haoheliu/audiosr_basic", "haoheliu/audiosr_speech")
 
+# DeFormer (facebook/DeFormer): 12-stem separator, an alternative to Demucs. Installed with
+# --no-deps because it declares numpy>=1.24 while AudioSR pins numpy<=1.23.5 (the code only
+# needs torch/torchaudio/soundfile, all present in venv_audio).
+DEFORMER_PKG = "deformer @ git+https://github.com/facebookresearch/DeFormer@479901744958475bca09d0c1e52ae088752fb056"
+DEFORMER_HF = "facebook/DeFormer"
+DEFORMER_FILES = ("deformer_m.pt", "deformer_s.pt", "deformer_paper.pt", "deformer_paper_adv.pt")
+
 WANGP_REPO = "https://github.com/deepbeepmeep/WanGP/archive/5c3d1d9eff572128397cd26bcc5d6adaca38549a.zip"
 
 PYPI = "https://pypi.org/simple"
@@ -293,6 +300,8 @@ def install_audio(with_weights: bool) -> None:
     pip("audio", "numpy==1.23.5", "matplotlib")
     # librosa 0.9.2 (pinned by audiosr) imports pkg_resources, removed in setuptools >= 81
     pip("audio", "setuptools<81")
+    # DeFormer stem separator (alternative to Demucs); --no-deps keeps audiosr's numpy pin
+    pip("audio", "--no-deps", DEFORMER_PKG)
     app = APPS / "audio"
     app.mkdir(parents=True, exist_ok=True)
     if with_weights:
@@ -304,6 +313,14 @@ def install_audio(with_weights: bool) -> None:
             "from huggingface_hub import hf_hub_download\n"
             f"for repo in {AUDIOSR_HF!r}:\n"
             "    print('ok', hf_hub_download(repo, 'pytorch_model.bin'))\n"
+        )
+        run([str(vp), "-c", code], cwd=app, env=env)
+        deformer_dir = app / "deformer"
+        deformer_dir.mkdir(parents=True, exist_ok=True)
+        code = (
+            "from huggingface_hub import hf_hub_download\n"
+            f"for f in {DEFORMER_FILES!r}:\n"
+            f"    print('ok', hf_hub_download({DEFORMER_HF!r}, f, local_dir={str(deformer_dir)!r}))\n"
         )
         run([str(vp), "-c", code], cwd=app, env=env)
 
@@ -343,6 +360,8 @@ def engine_ready(engine: str) -> bool:
             and any(p.name.startswith("models--haoheliu--audiosr_basic") for p in hf.iterdir())
             and (sp / "audiosr").exists()
             and (sp / "demucs").exists()
+            and (sp / "deformer").exists()
+            and (APPS / "audio" / "deformer" / "deformer_m.pt").exists()
         )
     return False
 

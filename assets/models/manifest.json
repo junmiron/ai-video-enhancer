@@ -977,6 +977,70 @@
       "recommended_for": "Demucs htdemucs 4-stem separation (vocals, drums, bass, other) — first step of the separate_sr_* audio modes",
       "notes": "Demucs 4.1 htdemucs: hybrid transformer source separation; weights are fetched by demucs on first use. Runs in engines/venv_audio: install with 'python engines/setup_engines.py audio'.",
       "size_bytes": 80000000
+    },
+    {
+      "name": "deformer_m",
+      "task": "audio",
+      "kind": "engine",
+      "version": "DeFormer deformer_m.pt (engines/venv_audio)",
+      "min_vram_gb": 4,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "CC-BY-NC 4.0 (weights, Meta — non-commercial); code: Meta Platforms licence",
+      "recommended_for": "DeFormer-M: 12-stem music separation (best quality, alternative to Demucs)",
+      "notes": "DeFormer (facebook/DeFormer): latent-based music source separation into 12 instrument stems (drums, bass, vocals, piano, ac_guitar, e_guitar, wind, pitched_perc, keys, sitar, sfx, strings), 152.5M params, 4 s windows at 44.1 kHz. An alternative to Demucs for the separate_sr_* audio modes (stems folded into vocals / drums / bass / other; all 12 kept under stems/deformer/). Runs in engines/venv_audio: install with 'python engines/setup_engines.py audio'.",
+      "size_bytes": 610106807
+    },
+    {
+      "name": "deformer_s",
+      "task": "audio",
+      "kind": "engine",
+      "version": "DeFormer deformer_s.pt (engines/venv_audio)",
+      "min_vram_gb": 4,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "CC-BY-NC 4.0 (weights, Meta — non-commercial); code: Meta Platforms licence",
+      "recommended_for": "DeFormer-S: 12-stem music separation (smallest / fastest, alternative to Demucs)",
+      "notes": "DeFormer (facebook/DeFormer): latent-based music source separation into 12 instrument stems (drums, bass, vocals, piano, ac_guitar, e_guitar, wind, pitched_perc, keys, sitar, sfx, strings), 46.0M params, 4 s windows at 44.1 kHz. An alternative to Demucs for the separate_sr_* audio modes (stems folded into vocals / drums / bass / other; all 12 kept under stems/deformer/). Runs in engines/venv_audio: install with 'python engines/setup_engines.py audio'.",
+      "size_bytes": 184163829
+    },
+    {
+      "name": "deformer_paper",
+      "task": "audio",
+      "kind": "engine",
+      "version": "DeFormer deformer_paper.pt (engines/venv_audio)",
+      "min_vram_gb": 4,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "CC-BY-NC 4.0 (weights, Meta — non-commercial); code: Meta Platforms licence",
+      "recommended_for": "DeFormer (paper model): 12-stem music separation (alternative to Demucs)",
+      "notes": "DeFormer (facebook/DeFormer): latent-based music source separation into 12 instrument stems (drums, bass, vocals, piano, ac_guitar, e_guitar, wind, pitched_perc, keys, sitar, sfx, strings), 155.8M params, 4 s windows at 44.1 kHz. An alternative to Demucs for the separate_sr_* audio modes (stems folded into vocals / drums / bass / other; all 12 kept under stems/deformer/). Runs in engines/venv_audio: install with 'python engines/setup_engines.py audio'.",
+      "size_bytes": 623316505
+    },
+    {
+      "name": "deformer_paper_adv",
+      "task": "audio",
+      "kind": "engine",
+      "version": "DeFormer deformer_paper_adv.pt (engines/venv_audio)",
+      "min_vram_gb": 4,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "CC-BY-NC 4.0 (weights, Meta — non-commercial); code: Meta Platforms licence",
+      "recommended_for": "DeFormer + adversarial fine-tuning (paper): 12-stem music separation (alternative to Demucs)",
+      "notes": "DeFormer (facebook/DeFormer): latent-based music source separation into 12 instrument stems (drums, bass, vocals, piano, ac_guitar, e_guitar, wind, pitched_perc, keys, sitar, sfx, strings), 155.8M params, 4 s windows at 44.1 kHz. An alternative to Demucs for the separate_sr_* audio modes (stems folded into vocals / drums / bass / other; all 12 kept under stems/deformer/). Runs in engines/venv_audio: install with 'python engines/setup_engines.py audio'.",
+      "size_bytes": 623319872
     }
   ]
 }
