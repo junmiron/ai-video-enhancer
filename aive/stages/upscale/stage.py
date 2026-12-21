@@ -125,11 +125,10 @@ class SRRunner:
             self.engine_w = max(math.ceil(side / spec.pad_mod) * spec.pad_mod, spec.min_dim)
 
         log.info(
-            "SR %s @ %dx%d -> x%d: %s (engine %dx%d, backend=%s)",
-            model_name, width, height, self.scale,
+            "SR %s @ %dx%d: %s (native x%d, engine %dx%d, backend=%s)",
+            model_name, width, height,
             f"tiled C={tile_cover} ov={OVERLAP}" if tile_cover else "full-frame",
-            self.engine_w, self.engine_h,
-            self.backend,
+            self.scale, self.engine_w, self.engine_h, self.backend,
         )
 
         self._trt_runner = None
@@ -215,7 +214,14 @@ class SRRunner:
             import torch
 
             torch.cuda.empty_cache()
-            build_engine(onnx_path, engine_path, precision="fp16")
+            try:
+                build_engine(onnx_path, engine_path, precision="fp16")
+            except Exception as exc:  # noqa: BLE001 - retried once, then the caller falls back
+                # One retry: a transient builder failure would otherwise cost a full
+                # rebuild attempt (~2 min) on every segment, since the engine is never cached.
+                log.warning("TRT build for %s failed (%s); retrying once.", self.spec.name, exc)
+                torch.cuda.empty_cache()
+                build_engine(onnx_path, engine_path, precision="fp16")
         self._trt_runner = TrtRunner(engine_path)
         log.info("SR TRT runner ready (%s fp16, engine %dx%d)", self.spec.name, self.engine_w, self.engine_h)
 
@@ -560,6 +566,12 @@ class UpscaleStage:
         native_scale = spec_for(info.name).scale
         passes = _cascade_passes(native_scale, target_scale)
         out_w, out_h = cur_w * target_scale, cur_h * target_scale
+        if passes is None and target_scale != native_scale:
+            log.info(
+                "%s: native x%d, target x%d -> one x%d pass + %s to the target",
+                pass_cfg.model, native_scale, target_scale, native_scale,
+                "LANCZOS downscale" if target_scale < native_scale else "LANCZOS upscale",
+            )
         weights = download_model(info)
         n = passes or 1
 
@@ -618,6 +630,8 @@ class UpscaleStage:
                     spools.append(spool)
                     spool.write(pass_frames)
                     self.unload()
+                    log.info("Pass %d/%d complete: its runners are released before pass %d loads.",
+                             p_idx + 1, len(passes), p_idx + 2)
                     cur_frames = iter(spool)
                 else:
                     cur_frames = pass_frames
@@ -662,6 +676,13 @@ class UpscaleStage:
             except Exception:
                 pass
             del model
+        try:  # hand the freed blocks back so the next pass/model starts clean
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
 
 
 def _fps_from_str(fps: str) -> float:
