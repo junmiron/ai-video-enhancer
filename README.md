@@ -41,7 +41,8 @@ output on top.
   they never co-reside in VRAM.
 - **Heavy diffusion video-SR engines** (own venvs under `engines/`, set up with
   `python engines/setup_engines.py`): **RelayVSR x4** ("RazorNext"), **VOSR 2.0
-  x2** ("VisionNext"), **Kandinsky-6-SR x2/x4** and **LTX-2.5 x2** through WanGP —
+  x2** ("VisionNext"), **Kandinsky-6-SR x2/x4**, **Kandinsky ImageSR 2.0 Flash
+  x2/x4** (one-step per-frame) and **LTX-2.5 x2** through WanGP —
   each runs as a child process in its own Python/torch/diffusers generation and
   streams frames to the app, so the model loads once per job.
 - **Temporal video-restoration SR** (clip models, CUDA): VRT x4, RVRT x4,
@@ -71,8 +72,11 @@ output on top.
   peak 600–4000 nits, x265 HDR10 mastering-display + MaxCLL metadata.
 - **Audio enhancement** (optional): RNNoise neural denoise (FFmpeg `arnndn`) or
   `afftdn`, 48 kHz soxr upsampling + air shelf, EBU R128 loudness — applied to the
-  video's own track or an external audio file. (AudioSR / Demucs are not included:
-  they need `torchaudio`, which has no build for torch 2.12.)
+  video's own track or an external audio file. Plus the **audio engine** (own venv
+  `engines/venv_audio`, `python engines/setup_engines.py audio`): **Demucs** splits
+  the audio into vocals / drums / bass / other, **AudioSR** super-resolves every
+  stem to 48 kHz, then the stems are summed back to stereo or written as an
+  8-channel 7.1 multichannel track (one channel pair per stem).
 - **Artifact QA** (the differentiator): detects flicker, ghosting, banding,
   halo/ringing, line-art drift, color drift and regression frames after the AI
   stages; applies targeted repairs (incl. SCUNet + deepDeband-f AI models),

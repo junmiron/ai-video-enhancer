@@ -52,6 +52,8 @@ class PipelineConfig:
     audio_enhance_mode: str = "denoise"  # denoise | upsample48k | denoise_upsample48k | loudnorm
     audio_denoise: str = "rnnoise_sh"  # rnnoise_sh | rnnoise_mp | afftdn
     audio_source: str | None = None  # external audio file instead of the video's own track
+    audio_sr_model: str = "basic"  # AudioSR checkpoint for separate_sr_* modes
+    audio_sr_steps: int = 50  # AudioSR DDIM steps
     keep_workspace: bool = False
     # Stage order (design.md §3.1): fi_first (TAS-proven, fast) | sr_first (max motion detail).
     stage_order: str = "fi_first"
@@ -134,6 +136,8 @@ class PipelineConfig:
             audio_enhance_mode=getattr(s, "audio_enhance_mode", "denoise"),
             audio_denoise=getattr(s, "audio_denoise", "rnnoise_sh"),
             audio_source=getattr(s, "audio_source", None),
+            audio_sr_model=getattr(s, "audio_sr_model", "basic"),
+            audio_sr_steps=int(getattr(s, "audio_sr_steps", 50) or 50),
             keep_workspace=s.keep_workspace,
             stage_order=s.stage_order,
             fi_enabled=s.fi_enabled,
@@ -303,6 +307,7 @@ class PipelineConfig:
         "output_codec", "crf", "container", "audio_passthrough", "keep_workspace",
         "hdr_enabled", "hdr_peak_nits",
         "audio_enhance_enabled", "audio_enhance_mode", "audio_denoise", "audio_source",
+        "audio_sr_model", "audio_sr_steps",
         "depth_enabled", "depth_model", "depth_output", "depth_quality",
         "depth_window", "depth_post_upscale",
         "stereo_enabled", "stereo_format", "stereo_separation", "stereo_convergence", "stereo_inpaint",
@@ -722,7 +727,7 @@ def run_pipeline(
 
             acfg = AudioConfig(
                 enabled=True, mode=cfg.audio_enhance_mode, denoise=cfg.audio_denoise,
-                source=cfg.audio_source,
+                source=cfg.audio_source, sr_model=cfg.audio_sr_model, sr_steps=cfg.audio_sr_steps,
             )
             try:
                 enhanced = enhance_audio(
@@ -730,7 +735,14 @@ def run_pipeline(
                 )
                 if enhanced is not None:
                     audio_src = enhanced
-            except Exception as exc:  # never fail the job over audio enhancement
+            except Exception as exc:
+                # FFmpeg modes never fail the job; the engine modes (Demucs + AudioSR) do,
+                # so a missing engine or a failed separation is reported instead of silently
+                # keeping the original track.
+                from ..stages.audio.engine_audio import ENGINE_AUDIO_MODES
+
+                if cfg.audio_enhance_mode in ENGINE_AUDIO_MODES:
+                    raise
                 log.warning("Audio enhancement failed (%s); keeping the original audio track.", exc)
         concat_encode(
             store.concat_list_file(),

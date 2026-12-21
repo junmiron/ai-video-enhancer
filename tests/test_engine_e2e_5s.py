@@ -1,7 +1,7 @@
-"""5-second end-to-end run through an external engine (RelayVSR in engines/venv_relayvsr).
+"""5-second end-to-end runs through the external SR engines.
 
-Skipped unless CUDA is available AND the engine is installed
-(``python engines/setup_engines.py relayvsr``).
+Each test is skipped unless CUDA is available AND its engine is installed
+(``python engines/setup_engines.py relayvsr`` / ``... kandinsky``).
 """
 from __future__ import annotations
 
@@ -12,15 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from aive.stages.ingest import find_ffmpeg, find_ffprobe
+from aive.stages.ingest import find_ffmpeg, find_ffprobe, probe
 
 torch = pytest.importorskip("torch")
 from aive.stages.upscale.engine_runner import engine_installed  # noqa: E402
 
-pytestmark = pytest.mark.skipif(
-    not torch.cuda.is_available() or not engine_installed("relayvsr_x4"),
-    reason="CUDA + installed relayvsr engine required (python engines/setup_engines.py relayvsr)",
-)
+_CUDA = torch.cuda.is_available()
 
 
 @pytest.fixture(scope="module")
@@ -36,11 +33,10 @@ def five_second_clip(tmp_path_factory) -> str:
     return str(out)
 
 
-def test_e2e_5s_video_relayvsr_engine(five_second_clip: str, tmp_path: Path):
+def _run_engine_sr(clip: str, tmp_path: Path, model: str, scale: int, out_name: str):
     from aive.core.orchestrator import PipelineConfig, run_pipeline
-    from aive.stages.ingest import probe
 
-    out = tmp_path / "out_relayvsr_5s.mp4"
+    out = tmp_path / out_name
     cfg = PipelineConfig(
         scene_split=False,
         output_codec="x265-10bit-anime",
@@ -48,22 +44,39 @@ def test_e2e_5s_video_relayvsr_engine(five_second_clip: str, tmp_path: Path):
         container="mp4",
         audio_passthrough=True,
         sr_enabled=True,
-        sr_model="relayvsr_x4",
-        sr_scale=4,
-        sr_passes=[{"model": "relayvsr_x4", "scale": 4, "backend": "auto"}],
+        sr_model=model,
+        sr_scale=scale,
+        sr_passes=[{"model": model, "scale": scale, "backend": "auto"}],
         qa_enabled=False,
     )
     job_id = f"e2e5s-eng-{uuid.uuid4().hex[:8]}"
-    result = run_pipeline(job_id, five_second_clip, out, cfg)
-    assert (result["output_width"], result["output_height"]) == (256, 192)
+    result = run_pipeline(job_id, clip, out, cfg)
+    return out, result
+
+
+def _assert_5s_output(out: Path, result: dict, width: int, height: int):
+    assert (result["output_width"], result["output_height"]) == (width, height)
     assert result["output_frames"] == 50
     assert out.exists() and out.stat().st_size > 0
-
     info = json.loads(subprocess.run(
         [find_ffprobe(), "-v", "error", "-print_format", "json", "-show_streams", str(out)],
         capture_output=True, text=True, check=True,
     ).stdout)
     v = next(s for s in info["streams"] if s["codec_type"] == "video")
-    assert (int(v["width"]), int(v["height"])) == (256, 192)
+    assert (int(v["width"]), int(v["height"])) == (width, height)
     assert int(v["nb_frames"]) == 50
     assert abs(probe(out).duration_s - 5.0) < 0.25
+
+
+@pytest.mark.skipif(not _CUDA or not engine_installed("relayvsr_x4"),
+                    reason="CUDA + installed relayvsr engine required (python engines/setup_engines.py relayvsr")
+def test_e2e_5s_video_relayvsr_engine(five_second_clip: str, tmp_path: Path):
+    out, result = _run_engine_sr(five_second_clip, tmp_path, "relayvsr_x4", 4, "out_relayvsr_5s.mp4")
+    _assert_5s_output(out, result, 256, 192)
+
+
+@pytest.mark.skipif(not _CUDA or not engine_installed("kandinsky_imagesr_x4"),
+                    reason="CUDA + installed kandinsky imagesr engine required (python engines/setup_engines.py kandinsky")
+def test_e2e_5s_video_kandinsky_imagesr_engine(five_second_clip: str, tmp_path: Path):
+    out, result = _run_engine_sr(five_second_clip, tmp_path, "kandinsky_imagesr_x4", 4, "out_imagesr_5s.mp4")
+    _assert_5s_output(out, result, 256, 192)

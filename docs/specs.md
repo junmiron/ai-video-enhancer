@@ -66,6 +66,7 @@ code folder and weights (all gitignored), and the app runs it as a child process
 | `relayvsr_x4` | RelayVSR (kopperx/RelayVSR, Apache-2.0) — "RazorNext" | `engines/venv_relayvsr` (py3.12, torch 2.10 cu128, diffusers 0.37.1) | x4 | 10.2 GB (`wan.safetensors` + `flash.safetensors`) |
 | `vosr_x2` | VOSR 2.0 (cswry/VOSR, Apache-2.0) — "VisionNext" | `engines/venv_vosr` (py3.12, torch 2.10 cu128, diffusers 0.35.0) | x2 | ~7 GB (VOSR2 EMA + Qwen-Image VAE + DINOv2-L) |
 | `kandinsky_x2`, `kandinsky_x4` | Kandinsky-6-SR 2.0 (Kandinsky Lab, MIT) | `engines/venv_kandinsky` (py3.12, torch 2.10 cu128, diffusers >= 0.42) | x2 / x4 | ~17.5 GB (diffusers bundle) |
+| `kandinsky_imagesr_x2`, `kandinsky_imagesr_x4` | Kandinsky ImageSR 2.0 Flash (Kandinsky Lab, MIT) — one-step prompt-free image SR, applied per frame | same `engines/venv_kandinsky` (`kandinsky-image-sr` 1.2) | x2 / x4 | 4.26 GB (2B transformer + FLUX VAE) |
 | `ltx25_x2` | LTX-2.5 upscale via WanGP (WanGP / LTX-2 Community licences) | `engines/venv_ltx` (py3.11, torch 2.10 cu130, torchaudio) | x2 | downloaded by WanGP on first use |
 
 - **Streaming engines** (RelayVSR, VOSR 2.0, Kandinsky-6-SR): one long-lived child
@@ -86,6 +87,26 @@ code folder and weights (all gitignored), and the app runs it as a child process
 - **Registry**: `kind: "engine"` (streaming) / `"engine_file"` (LTX) in the
   manifest; native scale from `engine_runner.ENGINE_SPECS`. A requested scale
   different from the native one is reached with one LANCZOS resize.
+- **Kandinsky ImageSR 2.0 Flash** (`kandinsky_imagesr_x2/x4`, `engine` =
+  `kandinsky_imagesr`, sharing `venv_kandinsky`): per-frame `pipe(image,
+  upscale_factor=scale, creativity=4)` from `kandinsky_image_sr` (bf16, one-step,
+  prompt-free; `enable_acceleration()` when the bundle supports it). `ENGINE_VENV`
+  maps the engine id to the shared venv.
+- **Audio engine** (`engines/venv_audio`, Python 3.11, torch/torchaudio 2.10 cu128,
+  demucs 4.1, audiosr 0.0.7 + numpy 1.23.5 / librosa 0.9.2 / transformers 4.30.2):
+  audio modes `separate_sr_remix` and `separate_sr_multichannel` call
+  `engines/helpers/engine_audio.py`: Demucs `htdemucs` stems (vocals, drums, bass,
+  other) → AudioSR (`basic` | `speech` | `none`, DDIM steps, one run per channel,
+  output trimmed to the stem length at 48 kHz) → remix (stems summed, stereo) or
+  multichannel (stems as channel pairs, 8-channel 7.1: FL/FR vocals, FC/LFE drums,
+  BL/BR bass, SL/SR other). The app encodes AAC 256k/512k (`.m4a`, mp4) or FLAC
+  (mkv) and stream-copies it into the final video; stems are kept under the job
+  store (`audio_enhanced_engine/stems/`). Settings: `audio_sr_model`,
+  `audio_sr_steps`; manifest `audio` models `audiosr_basic`, `audiosr_speech`,
+  `demucs_htdemucs` (kind `engine`). The helper swaps `torchaudio.load` for a
+  soundfile reader (torchaudio ≥ 2.9 routes through TorchCodec) and keeps
+  `torch.load` at `weights_only=True` with a pickle-error fallback for the
+  official HF checkpoint.
 
 ---
 

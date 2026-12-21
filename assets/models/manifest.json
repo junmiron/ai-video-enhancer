@@ -897,6 +897,86 @@
       "recommended_for": "LTX-2.5 generative video upscale x2 through WanGP video post-processing",
       "notes": "LTX-2.5 upscale via WanGP (deepbeepmeep/WanGP): each segment is upscaled as a video file; WanGP downloads the LTX-2.5 model files on first use. Runs in its own venv (engines/venv_ltx, Python 3.11 + CUDA 13 torch): install with 'python engines/setup_engines.py ltx'.",
       "size_bytes": 0
+    },
+    {
+      "name": "kandinsky_imagesr_x2",
+      "task": "sr",
+      "kind": "engine",
+      "version": "Kandinsky-ImageSR-2.0-Flash x2 (engines/venv_kandinsky)",
+      "min_vram_gb": 12,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "MIT (Kandinsky Lab); FLUX.1-schnell VAE Apache-2.0",
+      "recommended_for": "Kandinsky ImageSR 2.0 Flash: one-step, prompt-free image SR applied per frame (x2, creativity 4) — fast per-frame detail enhancer",
+      "notes": "Kandinsky ImageSR 2.0 Flash (kandinskylab/Kandinsky-ImageSR-2.0-Flash): 2B one-step model, 47 visual blocks, sliding 31x31 attention, FLUX VAE, wavelet correction. Applied frame by frame (no temporal model). Runs in the Kandinsky venv (engines/venv_kandinsky): install with 'python engines/setup_engines.py kandinsky' (~4.3 GB extra weights).",
+      "size_bytes": 4260000000
+    },
+    {
+      "name": "kandinsky_imagesr_x4",
+      "task": "sr",
+      "kind": "engine",
+      "version": "Kandinsky-ImageSR-2.0-Flash x4 (engines/venv_kandinsky)",
+      "min_vram_gb": 12,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "MIT (Kandinsky Lab); FLUX.1-schnell VAE Apache-2.0",
+      "recommended_for": "Kandinsky ImageSR 2.0 Flash: one-step, prompt-free image SR applied per frame (x4, creativity 4) — fast per-frame detail enhancer",
+      "notes": "Kandinsky ImageSR 2.0 Flash (kandinskylab/Kandinsky-ImageSR-2.0-Flash): 2B one-step model, 47 visual blocks, sliding 31x31 attention, FLUX VAE, wavelet correction. Applied frame by frame (no temporal model). Runs in the Kandinsky venv (engines/venv_kandinsky): install with 'python engines/setup_engines.py kandinsky' (~4.3 GB extra weights).",
+      "size_bytes": 4260000000
+    },
+    {
+      "name": "audiosr_basic",
+      "task": "audio",
+      "kind": "engine",
+      "version": "AudioSR basic (engines/venv_audio)",
+      "min_vram_gb": 8,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "MIT (haoheliu/AudioSR)",
+      "recommended_for": "AudioSR 48 kHz audio super-resolution — music/general model (used by the separate_sr_* audio modes)",
+      "notes": "AudioSR (haoheliu/audiosr_basic): latent diffusion audio super-resolution to 48 kHz, one DDIM run per channel. Runs in engines/venv_audio (Python 3.11, torchaudio 2.10, audiosr 0.0.7): install with 'python engines/setup_engines.py audio' (~6.2 GB weights).",
+      "size_bytes": 6178189563
+    },
+    {
+      "name": "audiosr_speech",
+      "task": "audio",
+      "kind": "engine",
+      "version": "AudioSR speech (engines/venv_audio)",
+      "min_vram_gb": 8,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "MIT (haoheliu/AudioSR)",
+      "recommended_for": "AudioSR 48 kHz audio super-resolution — speech-only model (voice stems, dialogue)",
+      "notes": "AudioSR speech model (haoheliu/audiosr_speech): tuned for voice/dialogue. Runs in engines/venv_audio: install with 'python engines/setup_engines.py audio' (~6.2 GB weights).",
+      "size_bytes": 6178193436
+    },
+    {
+      "name": "demucs_htdemucs",
+      "task": "audio",
+      "kind": "engine",
+      "version": "Demucs 4.1 htdemucs (engines/venv_audio)",
+      "min_vram_gb": 4,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "MIT (Meta demucs)",
+      "recommended_for": "Demucs htdemucs 4-stem separation (vocals, drums, bass, other) — first step of the separate_sr_* audio modes",
+      "notes": "Demucs 4.1 htdemucs: hybrid transformer source separation; weights are fetched by demucs on first use. Runs in engines/venv_audio: install with 'python engines/setup_engines.py audio'.",
+      "size_bytes": 80000000
     }
   ]
 }

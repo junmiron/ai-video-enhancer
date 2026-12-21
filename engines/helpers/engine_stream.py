@@ -421,6 +421,67 @@ def run_vosr(a, io: FramedIO) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Kandinsky ImageSR 2.0 Flash (one-step image SR, applied per frame)
+# ---------------------------------------------------------------------------
+
+KANDINSKY_VSR_REPO = "kandinskylab/Kandinsky-6.0-VSR-2.0-distilled2steps-Diffusers"
+KANDINSKY_IMAGESR_REPO = "kandinskylab/Kandinsky-ImageSR-2.0-Flash"
+
+
+def run_kandinsky_imagesr(a, io: FramedIO) -> None:
+    """Kandinsky ImageSR 2.0 Flash: prompt-free one-step SR, one image per frame.
+
+    Scale 1 / 2 / 4 (the model bundle supports x1 enhancement, x2 and x4);
+    ``--creativity 0..8`` trades fidelity for synthesized detail (default 4).
+    """
+    import warnings
+
+    import numpy as np
+    import torch
+    from PIL import Image
+
+    warnings.filterwarnings("ignore", message="NATTEN unavailable")
+    if a.cache:
+        os.environ["HF_HOME"] = a.cache
+        os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    from kandinsky_image_sr import KandinskyImageSRPipeline
+
+    repo = a.repo or KANDINSKY_IMAGESR_REPO
+    W, H = a.w, a.h
+    scale = int(a.u or 4)
+    if scale not in (1, 2, 4):
+        raise SystemExit(f"Kandinsky ImageSR supports x1/x2/x4, got x{scale}")
+    t0 = time.time()
+    pipe = KandinskyImageSRPipeline.from_pretrained(repo, dtype=torch.bfloat16)
+    pipe = pipe.to(a.device)
+    try:
+        pipe.enable_acceleration()
+    except Exception as exc:  # optional fast path
+        log(f"enable_acceleration skipped: {exc}")
+    log(f"Kandinsky ImageSR ready in {time.time() - t0:.0f}s ({W}x{H} -> x{scale}, creativity {a.creativity}, {a.device})")
+
+    n = 0
+    t1 = time.time()
+    while True:
+        msg = io.read_msg()
+        if msg == QUIT:
+            return
+        if msg == END:
+            io.write_end()
+            continue
+        img = Image.fromarray(np.frombuffer(msg, dtype=np.uint8).reshape(H, W, 3))
+        with torch.inference_mode():
+            out = pipe(img, upscale_factor=scale, creativity=a.creativity).images[0]
+        if out.size != (W * scale, H * scale):
+            out = out.resize((W * scale, H * scale), Image.LANCZOS)
+        io.write_frame(out.convert("RGB").tobytes())
+        n += 1
+        if n == 1 or n % 10 == 0:
+            log(f"frame {n} | {n / max(1e-3, time.time() - t1):.2f} fps")
+    # unreachable
+
+
+# ---------------------------------------------------------------------------
 # Kandinsky-6-SR
 # ---------------------------------------------------------------------------
 
@@ -489,7 +550,7 @@ def run_kandinsky(a, io: FramedIO) -> None:
             pass
     kw = dict(
         enabled=True,
-        checkpoint_path=a.repo,
+        checkpoint_path=a.repo or KANDINSKY_VSR_REPO,
         resolution_scale=a.scale,
         device=a.device,
         seed=a.seed,
@@ -580,7 +641,7 @@ def run_kandinsky(a, io: FramedIO) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Frame-streaming adapter for the heavy video-SR engines")
-    ap.add_argument("--engine", required=True, choices=["relayvsr", "vosr", "kandinsky"])
+    ap.add_argument("--engine", required=True, choices=["relayvsr", "vosr", "kandinsky", "kandinsky_imagesr"])
     ap.add_argument("--w", type=int, required=True)
     ap.add_argument("--h", type=int, required=True)
     ap.add_argument("--u", type=int, default=0, help="output scale factor (engine default when 0)")
@@ -596,7 +657,8 @@ def main() -> int:
     ap.add_argument("--triton", action="store_true", help="allow torch.compile/Triton (needs triton-windows)")
     # kandinsky
     ap.add_argument("--scale", type=float, default=2.0)
-    ap.add_argument("--repo", default="kandinskylab/Kandinsky-6.0-VSR-2.0-distilled2steps-Diffusers")
+    ap.add_argument("--repo", default="", help="HF repo (engine default when empty)")
+    ap.add_argument("--creativity", type=int, default=4, help="Kandinsky ImageSR creativity 0..8")
     ap.add_argument("--cache", default="")
     ap.add_argument("--chunk", type=int, default=121)
     ap.add_argument("--overlap", type=int, default=8)
@@ -621,6 +683,8 @@ def main() -> int:
             a.u = 2
         a.u = max(1, min(2, a.u))
         run_vosr(a, io)
+    elif a.engine == "kandinsky_imagesr":
+        run_kandinsky_imagesr(a, io)
     else:
         if a.u:
             a.scale = float(a.u)

@@ -55,10 +55,22 @@ ENGINE_SPECS: dict[str, EngineSpec] = {
     "vosr_x2": EngineSpec("vosr_x2", "vosr", 2, "stream"),
     "kandinsky_x2": EngineSpec("kandinsky_x2", "kandinsky", 2, "stream"),
     "kandinsky_x4": EngineSpec("kandinsky_x4", "kandinsky", 4, "stream"),
+    "kandinsky_imagesr_x2": EngineSpec("kandinsky_imagesr_x2", "kandinsky_imagesr", 2, "stream"),
+    "kandinsky_imagesr_x4": EngineSpec("kandinsky_imagesr_x4", "kandinsky_imagesr", 4, "stream"),
     "ltx25_x2": EngineSpec("ltx25_x2", "ltx", 2, "file"),
 }
 
 ENGINE_NAMES = tuple(ENGINE_SPECS)
+
+#: engine id -> venv / installer name (Kandinsky ImageSR shares the Kandinsky venv)
+ENGINE_VENV: dict[str, str] = {
+    "relayvsr": "relayvsr",
+    "vosr": "vosr",
+    "kandinsky": "kandinsky",
+    "kandinsky_imagesr": "kandinsky",
+    "ltx": "ltx",
+    "audio": "audio",
+}
 
 
 def engine_spec(name: str) -> EngineSpec:
@@ -86,8 +98,13 @@ def engines_dir() -> Path:
     return model_cache_dir().parent / "engines"
 
 
+def engine_venv(engine: str) -> str:
+    """Venv / installer name for an engine id (``ENGINE_VENV``)."""
+    return ENGINE_VENV.get(engine, engine)
+
+
 def engine_python(engine: str) -> Path:
-    base = engines_dir() / f"venv_{engine}"
+    base = engines_dir() / f"venv_{engine_venv(engine)}"
     return base / "Scripts" / "python.exe" if sys.platform == "win32" else base / "bin" / "python"
 
 
@@ -97,7 +114,9 @@ def engine_app_dir(engine: str) -> Path:
         "relayvsr": apps / "relayvsr",
         "vosr": apps / "vosr",
         "kandinsky": apps / "kandinsky",
+        "kandinsky_imagesr": apps / "kandinsky",
         "ltx": apps / "wangp",
+        "audio": apps / "audio",
     }[engine]
 
 
@@ -121,7 +140,15 @@ def engine_installed(name: str) -> bool:
         )
     if eng == "kandinsky":
         hf = app / "hf" / "hub"
-        return hf.exists() and any(p.name.startswith("models--kandinskylab") for p in hf.iterdir())
+        return hf.exists() and any(p.name.startswith("models--kandinskylab--Kandinsky-6.0") for p in hf.iterdir())
+    if eng == "kandinsky_imagesr":
+        hf = app / "hf" / "hub"
+        sp = engine_python(eng).parent.parent / "Lib" / "site-packages"
+        return (
+            (sp / "kandinsky_image_sr").exists()
+            and hf.exists()
+            and any(p.name.startswith("models--kandinskylab--Kandinsky-ImageSR") for p in hf.iterdir())
+        )
     if eng == "ltx":
         return (app / "wgp.py").exists()
     return False
@@ -129,9 +156,10 @@ def engine_installed(name: str) -> bool:
 
 def engine_hint(name: str) -> str:
     spec = engine_spec(name)
+    venv = engine_venv(spec.engine)
     return (
-        f"Engine '{spec.engine}' is not installed. Run: "
-        f"python engines/setup_engines.py {spec.engine}"
+        f"Engine '{venv}' is not installed. Run: "
+        f"python engines/setup_engines.py {venv}"
     )
 
 
@@ -139,7 +167,7 @@ def _engine_env(engine: str) -> dict:
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
-    if engine == "kandinsky":
+    if engine in ("kandinsky", "kandinsky_imagesr"):
         env["HF_HOME"] = str(engine_app_dir("kandinsky") / "hf")
     return env
 

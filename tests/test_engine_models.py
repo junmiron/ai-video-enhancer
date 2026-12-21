@@ -27,6 +27,8 @@ def test_engine_models_registered_in_manifest():
     assert er.ENGINE_SPECS["relayvsr_x4"].scale == 4
     assert er.ENGINE_SPECS["vosr_x2"].scale == 2
     assert er.ENGINE_SPECS["kandinsky_x2"].scale == 2 and er.ENGINE_SPECS["kandinsky_x4"].scale == 4
+    assert er.ENGINE_SPECS["kandinsky_imagesr_x2"].scale == 2 and er.ENGINE_SPECS["kandinsky_imagesr_x4"].scale == 4
+    assert er.ENGINE_SPECS["kandinsky_imagesr_x2"].engine == "kandinsky_imagesr"
     assert er.ENGINE_SPECS["ltx25_x2"].kind == "file"
 
 
@@ -49,6 +51,13 @@ def test_engine_not_installed_reports_setup_command(tmp_path, monkeypatch):
         download_model(info)
     with pytest.raises(RuntimeError, match="setup_engines.py relayvsr"):
         er.EngineStreamRunner("relayvsr_x4", 64, 48, 4)
+    # Kandinsky ImageSR shares the Kandinsky venv / installer
+    assert er.engine_venv("kandinsky_imagesr") == "kandinsky"
+    assert er.engine_python("kandinsky_imagesr") == er.engine_python("kandinsky")
+    assert "setup_engines.py kandinsky" in er.engine_hint("kandinsky_imagesr_x4")
+    assert er.engine_installed("kandinsky_imagesr_x4") is False
+    with pytest.raises(RuntimeError, match="setup_engines.py kandinsky"):
+        er.EngineStreamRunner("kandinsky_imagesr_x4", 64, 48, 4)
 
 
 def test_engine_output_dims_follow_native_scale(monkeypatch, tmp_path):

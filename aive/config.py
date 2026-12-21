@@ -40,6 +40,8 @@ class Settings:
     audio_enhance_mode: str = "denoise"  # denoise | upsample48k | denoise_upsample48k | loudnorm
     audio_denoise: str = "rnnoise_sh"  # rnnoise_sh | rnnoise_mp | afftdn
     audio_source: str | None = None  # external audio file instead of the video's own track
+    audio_sr_model: str = "basic"  # AudioSR checkpoint for the separate_sr_* modes: basic | speech | none
+    audio_sr_steps: int = 50  # AudioSR DDIM steps
 
     # Pipeline behavior
     scene_split: bool = True

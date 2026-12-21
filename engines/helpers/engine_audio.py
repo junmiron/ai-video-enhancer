@@ -1,0 +1,263 @@
+#!/usr/bin/env python
+"""Audio engine: Demucs stem separation + AudioSR 48 kHz super-resolution.
+
+Runs inside ``engines/venv_audio`` (Python 3.11, torch 2.10 + torchaudio 2.10,
+demucs 4.1, audiosr 0.0.7).  Used by the app's audio modes
+``separate_sr_remix`` and ``separate_sr_multichannel``:
+
+  1. Demucs (``htdemucs``) separates the input into stems
+     (vocals, drums, bass, other).
+  2. AudioSR (``basic`` music/general or ``speech``) super-resolves every stem
+     channel to 48 kHz (one DDIM run per channel).
+  3. Output:
+       --mode remix          sum of the 48 kHz stems -> stereo WAV
+       --mode multichannel   stems as channel pairs -> 8-channel WAV in 7.1 order
+                             (FL/FR vocals, FC/LFE drums, BL/BR bass, SL/SR other)
+     --stems-dir DIR         also keep each 48 kHz stem as <stem>.wav (stereo)
+     --sr-model none         skip AudioSR (only separate + resample to 48 kHz)
+
+Progress lines on stdout: ``PROGRESS <0..1> <phase>``; diagnostics on stderr.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+SR_OUT = 48000
+
+
+def log(msg: str) -> None:
+    sys.stderr.write(f"[audio] {msg}\n")
+    sys.stderr.flush()
+
+
+def progress(value: float, phase: str) -> None:
+    print(f"PROGRESS {min(1.0, max(0.0, value)):.4f} {phase}", flush=True)
+
+
+def _patch_torchaudio_load() -> None:
+    """torchaudio >= 2.9 routes load() through TorchCodec; use soundfile instead.
+
+    AudioSR calls ``torchaudio.load`` on WAV files only, and the Windows
+    torchaudio wheels have no bundled decoder, so swap in a soundfile-based
+    loader (same return contract: float32 tensor [channels, samples], rate).
+    """
+    import numpy as np
+    import soundfile as sf
+    import torch
+    import torchaudio
+
+    def _load(path, *args, **kwargs):
+        data, sr = sf.read(str(path), dtype="float32", always_2d=True)
+        return torch.from_numpy(np.ascontiguousarray(data.T)), int(sr)
+
+    torchaudio.load = _load
+
+
+def _patch_torch_load() -> None:
+    """AudioSR loads its official HF checkpoint with ``torch.load``.
+
+    torch >= 2.6 defaults to ``weights_only=True``, which already handles the
+    checkpoint's ``{"state_dict": tensors}`` layout.  Only if that raises a pickle
+    error do we retry with ``weights_only=False`` — safe here because the file is
+    the official Hugging Face checkpoint fetched over HTTPS by huggingface_hub.
+    """
+    import torch
+
+    orig = torch.load
+
+    def _load(*args, **kwargs):
+        kwargs.setdefault("weights_only", True)
+        try:
+            return orig(*args, **kwargs)
+        except Exception as exc:  # noqa: BLE001
+            msg = str(exc).lower()
+            if "weights_only" not in msg and "unpickl" not in msg and "unsupported global" not in msg:
+                raise
+            kwargs["weights_only"] = False
+            return orig(*args, **kwargs)
+
+    torch.load = _load
+
+
+def _patch_audiosr_lowpass() -> None:
+    """AudioSR's lowpass picks a 24 kHz cutoff when the input has almost no content
+    (or a very low detected cutoff), which makes scipy's elliptic filter reject
+    Wn == 1.0 ("critical frequencies must be 0 < Wn < 1").  Clamp the cutoff into
+    a valid range so quiet / bass-only stems do not crash the pass.
+    """
+    import audiosr.utils as au
+
+    orig = au.lowpass
+
+    def _safe(data, highcut, fs, order=5, _type="butter", **kwargs):
+        nyq = 0.5 * float(fs)
+        highcut = min(max(float(highcut), 200.0), 0.98 * nyq)
+        return orig(data, highcut, fs, order=order, _type=_type, **kwargs)
+
+    au.lowpass = _safe
+
+
+def _read_audio_48k_stereo(path: str):
+    """Read any audio file as float32 [2, N] at 48 kHz (via ffmpeg + soundfile)."""
+    import numpy as np
+    import soundfile as sf
+    import torch
+    import torchaudio
+    import subprocess
+
+    ffmpeg = os.environ.get("AIVE_FFMPEG") or "ffmpeg"
+    with tempfile.TemporaryDirectory(prefix="aive_aud_") as td:
+        wav = os.path.join(td, "in.wav")
+        cmd = [ffmpeg, "-v", "error", "-y", "-i", path, "-vn", "-ac", "2", "-ar", str(SR_OUT),
+               "-c:a", "pcm_f32le", wav]
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode != 0 or not os.path.exists(wav):
+            raise RuntimeError(f"ffmpeg could not decode {path}: {proc.stderr[:400]}")
+        data, sr = sf.read(wav, dtype="float32", always_2d=True)
+    t = torch.from_numpy(np.ascontiguousarray(data.T))  # [C, N]
+    if t.shape[0] == 1:
+        t = t.repeat(2, 1)
+    return t[:2].contiguous()
+
+
+def separate(path: str, model: str, device: str):
+    """Demucs separation -> ({stem: tensor [2, N]}, samplerate)."""
+    import torch
+    from demucs.api import Separator
+
+    t0 = time.time()
+    sep = Separator(model=model, device=device, shifts=1, overlap=0.25, split=True, progress=False)
+    _, stems = sep.separate_audio_file(Path(path))
+    stems = {k: v.detach().cpu().to(torch.float32).contiguous() for k, v in stems.items()}
+    log(f"demucs {model}: {', '.join(f'{k} {tuple(v.shape)}' for k, v in stems.items())} in {time.time() - t0:.1f}s")
+    return stems, int(sep.samplerate)
+
+
+def _resample(tensor, sr_in: int, sr_out: int):
+    import torchaudio
+
+    if sr_in == sr_out:
+        return tensor
+    return torchaudio.functional.resample(tensor, sr_in, sr_out)
+
+
+def super_resolve_stem(model, stem_tensor, sr_in: int, tmpdir: Path, args) -> "object":
+    """AudioSR every channel of one stem to 48 kHz; returns float32 [C, N48] numpy."""
+    import numpy as np
+    import soundfile as sf
+    import audiosr
+
+    t48 = _resample(stem_tensor, sr_in, SR_OUT)
+    expected = t48.shape[-1]
+    n_ch = t48.shape[0]
+    out = np.zeros((n_ch, expected), dtype=np.float32)
+    if args.sr_model == "none":
+        out[:] = t48.numpy()
+        return out
+    mono = tmpdir / "mono_in.wav"
+    for c in range(n_ch):
+        sf.write(str(mono), t48[c].numpy(), SR_OUT, subtype="FLOAT")
+        wf = audiosr.super_resolution(
+            model, str(mono), seed=args.seed, ddim_steps=args.steps, guidance_scale=args.guidance
+        )
+        y = np.asarray(wf, dtype=np.float32).reshape(-1)
+        if y.shape[0] >= expected:
+            y = y[:expected]
+        else:
+            y = np.pad(y, (0, expected - y.shape[0]))
+        out[c] = y
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Demucs + AudioSR audio engine")
+    ap.add_argument("--in", dest="inp", required=True)
+    ap.add_argument("--out", required=True, help="output WAV (remix: stereo, multichannel: 2*len(stems) channels)")
+    ap.add_argument("--mode", default="remix", choices=("remix", "multichannel"))
+    ap.add_argument("--demucs", default="htdemucs", help="demucs model name or 'none'")
+    ap.add_argument("--stems", default="vocals,drums,bass,other")
+    ap.add_argument("--sr-model", dest="sr_model", default="basic", choices=("basic", "speech", "none"))
+    ap.add_argument("--steps", type=int, default=50)
+    ap.add_argument("--guidance", type=float, default=3.5)
+    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--device", default="cuda")
+    ap.add_argument("--stems-dir", dest="stems_dir", default="")
+    a = ap.parse_args()
+
+    import numpy as np
+    import soundfile as sf
+
+    want_stems = [s.strip() for s in a.stems.split(",") if s.strip()]
+    progress(0.02, "demucs separation")
+    if a.demucs == "none":
+        stems = {"mix": _read_audio_48k_stereo(a.inp)}
+        sr = SR_OUT
+    else:
+        stems, sr = separate(a.inp, a.demucs, a.device)
+    stems = {k: v for k, v in stems.items() if k in want_stems} if a.demucs != "none" else stems
+    ordered = [s for s in want_stems if s in stems] or list(stems)
+    if not ordered:
+        raise SystemExit(f"no stems selected (available: {list(stems)})")
+
+    model = None
+    if a.sr_model != "none":
+        import audiosr
+
+        _patch_audiosr_lowpass()
+        t0 = time.time()
+        model = audiosr.build_model(model_name=a.sr_model, device=a.device)
+        log(f"AudioSR '{a.sr_model}' ready in {time.time() - t0:.1f}s")
+
+    tmpdir = Path(tempfile.mkdtemp(prefix="aive_aud_sr_"))
+    out_stems: dict[str, np.ndarray] = {}
+    t0 = time.time()
+    total = len(ordered) * max(1, stems[ordered[0]].shape[0])
+    done = 0
+    for name in ordered:
+        progress(0.05 + 0.9 * done / max(1, total), f"AudioSR {name}")
+        y = super_resolve_stem(model, stems[name], sr, tmpdir, a)
+        out_stems[name] = y
+        done += y.shape[0]
+        if a.stems_dir:
+            Path(a.stems_dir).mkdir(parents=True, exist_ok=True)
+            sf.write(str(Path(a.stems_dir) / f"{name}.wav"), y.T, SR_OUT, subtype="FLOAT")
+        log(f"stem {name}: {y.shape[0]}ch x {y.shape[1]} samples @ {SR_OUT} Hz")
+    log(f"AudioSR pass in {time.time() - t0:.1f}s")
+
+    out_path = Path(a.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if a.mode == "multichannel":
+        # 7.1 channel order: FL/FR, FC/LFE, BL/BR, SL/SR -> one stem pair per 2 channels
+        data = np.concatenate([out_stems[n] for n in ordered], axis=0).T  # [N, 2*stems]
+        sf.write(str(out_path), data.astype(np.float32), SR_OUT, subtype="FLOAT")
+        log(f"wrote {out_path} ({data.shape[1]} channels, {data.shape[0] / SR_OUT:.2f}s)")
+    else:
+        n = min(v.shape[1] for v in out_stems.values())
+        mix = np.zeros((2, n), dtype=np.float32)
+        for v in out_stems.values():
+            mix += v[:, :n]
+        peak = float(np.max(np.abs(mix))) if mix.size else 0.0
+        if peak > 1.0:
+            mix /= peak
+        sf.write(str(out_path), mix.T, SR_OUT, subtype="FLOAT")
+        log(f"wrote {out_path} (stereo remix of {ordered}, peak {peak:.3f})")
+    progress(1.0, "done")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        _patch_torch_load()
+        _patch_torchaudio_load()
+        sys.exit(main())
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+
+        traceback.print_exc()
+        log(f"error: {exc}")
+        sys.exit(1)

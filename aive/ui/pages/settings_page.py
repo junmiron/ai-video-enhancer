@@ -396,7 +396,7 @@ class SettingsPage(QWidget):
         lay.addWidget(g)
 
         # -- Audio enhancement -----------------------------------------------------
-        g, gl = _group("Audio enhancement (denoise / 48 kHz / loudness)")
+        g, gl = _group("Audio enhancement (denoise / 48 kHz / loudness / Demucs + AudioSR)")
         self.audio_enh_cb = QCheckBox("Enhance the audio track (or an external audio file)")
         arow = QHBoxLayout()
         arow.addWidget(self.audio_enh_cb)
@@ -410,6 +410,14 @@ class SettingsPage(QWidget):
         self.audio_mode_combo.addItem("48 kHz bandwidth upsampling (soxr + air)", "upsample48k")
         self.audio_mode_combo.addItem("Denoise + 48 kHz", "denoise_upsample48k")
         self.audio_mode_combo.addItem("Loudness normalize (EBU R128, -16 LUFS)", "loudnorm")
+        self.audio_mode_combo.addItem("Separate stems + AudioSR → remix (stereo, 48 kHz)", "separate_sr_remix")
+        self.audio_mode_combo.addItem("Separate stems + AudioSR → multichannel (8ch 7.1, 48 kHz)", "separate_sr_multichannel")
+        self.audio_mode_combo.setToolTip(
+            "The last two modes run Demucs (htdemucs stem separation: vocals, drums, bass, other) then "
+            "AudioSR (48 kHz super-resolution on every stem) in engines/venv_audio.\n"
+            "remix sums the stems back to stereo; multichannel writes the stems as 4 channel pairs "
+            "(7.1 order: vocals FL/FR, drums FC/LFE, bass BL/BR, other SL/SR)."
+        )
         arow2.addWidget(self.audio_mode_combo, 1)
         arow2.addWidget(QLabel("Denoiser:"))
         self.audio_denoise_combo = QComboBox()
@@ -418,6 +426,22 @@ class SettingsPage(QWidget):
         self.audio_denoise_combo.addItem("FFmpeg afftdn (no model)", "afftdn")
         arow2.addWidget(self.audio_denoise_combo)
         gl.addLayout(arow2)
+
+        arow_sr = QHBoxLayout()
+        arow_sr.addWidget(QLabel("AudioSR model:"))
+        self.audio_sr_model_combo = QComboBox()
+        self.audio_sr_model_combo.addItem("basic — music / general (48 kHz)", "basic")
+        self.audio_sr_model_combo.addItem("speech — voice only", "speech")
+        self.audio_sr_model_combo.addItem("none — separate + 48 kHz resample only", "none")
+        arow_sr.addWidget(self.audio_sr_model_combo)
+        arow_sr.addWidget(QLabel("Steps:"))
+        self.audio_sr_steps_combo = QComboBox()
+        for st in (25, 50, 100, 200):
+            self.audio_sr_steps_combo.addItem(str(st), st)
+        self.audio_sr_steps_combo.setToolTip("AudioSR DDIM steps (more = slower, slightly better)")
+        arow_sr.addWidget(self.audio_sr_steps_combo)
+        arow_sr.addStretch(1)
+        gl.addLayout(arow_sr)
 
         arow3 = QHBoxLayout()
         arow3.addWidget(QLabel("External audio file (optional):"))
@@ -527,6 +551,7 @@ class SettingsPage(QWidget):
             self.ws_aspect_combo, self.ws_mode_combo, self.stereo_format_combo,
             self.face_model_combo, self.hdr_peak_combo,
             self.audio_mode_combo, self.audio_denoise_combo,
+            self.audio_sr_model_combo, self.audio_sr_steps_combo,
         ):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
         for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin):
@@ -759,6 +784,8 @@ class SettingsPage(QWidget):
             self.audio_enh_cb.setChecked(bool(getattr(s, "audio_enhance_enabled", False)))
             self._set_combo_by_data(self.audio_mode_combo, getattr(s, "audio_enhance_mode", "denoise"))
             self._set_combo_by_data(self.audio_denoise_combo, getattr(s, "audio_denoise", "rnnoise_sh"))
+            self._set_combo_by_data(self.audio_sr_model_combo, getattr(s, "audio_sr_model", "basic"))
+            self._set_combo_by_data(self.audio_sr_steps_combo, int(getattr(s, "audio_sr_steps", 50) or 50))
             self.audio_source_edit.setText(str(getattr(s, "audio_source", "") or ""))
             self.scene_cb.setChecked(bool(s.scene_split))
             self.keep_cb.setChecked(bool(s.keep_workspace))
@@ -791,6 +818,8 @@ class SettingsPage(QWidget):
             "audio_enhance_enabled": bool(self.audio_enh_cb.isChecked()),
             "audio_enhance_mode": self.audio_mode_combo.currentData() or "denoise",
             "audio_denoise": self.audio_denoise_combo.currentData() or "rnnoise_sh",
+            "audio_sr_model": self.audio_sr_model_combo.currentData() or "basic",
+            "audio_sr_steps": int(self.audio_sr_steps_combo.currentData() or 50),
             "audio_source": (self.audio_source_edit.text().strip() or None),
             "scene_split": bool(self.scene_cb.isChecked()),
             "keep_workspace": bool(self.keep_cb.isChecked()),

@@ -174,9 +174,13 @@ def download_model(
     from ..config import model_cache_dir
 
     if info.kind in ("engine", "engine_file"):
-        from ..stages.upscale.engine_runner import engine_hint
+        from ..stages.upscale.engine_runner import ENGINE_SPECS, engine_hint
 
-        raise DownloadError(engine_hint(info.name))
+        if info.name in ENGINE_SPECS:
+            raise DownloadError(engine_hint(info.name))
+        from ..stages.audio.engine_audio import audio_engine_hint
+
+        raise DownloadError(audio_engine_hint())
 
     if not info.urls and not info.bundled and not info.files:
         raise DownloadError(
@@ -360,10 +364,14 @@ def cached_weights_path(info: ModelInfo, dest_dir: str | Path | None = None) -> 
     from ..config import model_cache_dir
 
     if info.kind in ("engine", "engine_file"):
-        # engine models live in engines/apps/<engine> (engines/setup_engines.py)
-        from ..stages.upscale.engine_runner import engine_installed
+        # engine models live in engines/ (engines/setup_engines.py)
+        from ..stages.upscale.engine_runner import ENGINE_SPECS, engine_installed
 
-        return (model_cache_dir() / info.name / info.version) if engine_installed(info.name) else None
+        if info.name in ENGINE_SPECS:
+            return (model_cache_dir() / info.name / info.version) if engine_installed(info.name) else None
+        from ..stages.audio.engine_audio import audio_engine_installed
+
+        return (model_cache_dir() / info.name / info.version) if audio_engine_installed() else None
 
     base = Path(dest_dir) if dest_dir else model_cache_dir() / info.name / info.version
     if info.bundled:

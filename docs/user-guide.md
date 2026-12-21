@@ -208,6 +208,7 @@ the UI tooltips. Full audit with verification dates: [docs/licenses.md](licenses
 | RelayVSR x4 ("RazorNext") | Apache-2.0 (kopperx/RelayVSR) | own venv `engines/venv_relayvsr` | Collaborative streaming 4x real-world video SR (Wan keyframes + Flash decoder). Install: `python engines/setup_engines.py relayvsr` (10.2 GB weights). |
 | VOSR 2.0 x2 ("VisionNext") | Apache-2.0 (cswry/VOSR) | own venv `engines/venv_vosr` | One-step DiT video SR x2 (Qwen-Image VAE + DINOv2 + tiled latent inference + wavelet colour fix). Install: `python engines/setup_engines.py vosr` (~7 GB). |
 | Kandinsky-6-SR x2 / x4 | MIT (Kandinsky Lab) | own venv `engines/venv_kandinsky` | KVAE + latent upscaler + 2-step DiT; clips of 121 frames with 8-frame cross-fade. Install: `python engines/setup_engines.py kandinsky` (~17.5 GB). |
+| Kandinsky ImageSR 2.0 Flash x2 / x4 | MIT (Kandinsky Lab) | same `engines/venv_kandinsky` | One-step, prompt-free image SR (2B, creativity 4, sliding 31×31 attention) applied per frame — fast detail enhancer, no temporal model. Same install command (+4.3 GB weights). |
 | LTX-2.5 x2 (WanGP) | WanGP / LTX-2 Community licences | own venv `engines/venv_ltx` | Generative upscale through WanGP video post-processing; models download on first use. Install: `python engines/setup_engines.py ltx`. |
 | SeedVR2-3B *(experimental)* | Apache-2.0 (ByteDance) | CUDA only | One-step diffusion video restoration transformer — runs temporal clips through a Video-VAE + NaDiT denoise with wavelet color-fix blending onto the input frames. Highest quality/detail but heavy (~14 GB weights across 4 files, ≥12 GiB free VRAM; slowest of the lineup). See [docs/seedvr2.md](seedvr2.md) for how it works and its status. |
 
@@ -269,16 +270,21 @@ the audio track before the final mux:
 | 48 kHz bandwidth upsampling | `aresample` to 48 kHz with soxr + a gentle air shelf above 12 kHz. |
 | Denoise + 48 kHz | both of the above. |
 | Loudness normalize | EBU R128 `loudnorm` to -16 LUFS (streaming target). |
+| Separate stems + AudioSR → remix (stereo) | **Audio engine**: Demucs `htdemucs` separates vocals / drums / bass / other, AudioSR super-resolves every stem to 48 kHz, stems summed back to stereo. |
+| Separate stems + AudioSR → multichannel (8ch 7.1) | **Audio engine**: same separation + AudioSR, stems written as channel pairs in 7.1 order (FL/FR vocals, FC/LFE drums, BL/BR bass, SL/SR other). |
+
+The last two modes run in their own venv (`engines/venv_audio`, Python 3.11 with
+torchaudio 2.10 and AudioSR's pinned numpy/transformers) — install once with
+`python engines/setup_engines.py audio` (about 5 GB venv + 2 × 6.2 GB AudioSR
+weights). "AudioSR model" picks `basic` (music / general), `speech` (voice only)
+or `none` (separate + 48 kHz resample only); "Steps" is the AudioSR DDIM step
+count (25 fast … 200 slow; 50 default). The separated stems are kept in the job
+store under `audio_enhanced_engine/stems/`.
 
 "External audio file" replaces the video's own audio track with another file
 (audio or video); with enhancement enabled that file is processed instead. Output
-audio is AAC 256k in `.m4a` (MP4) or FLAC (MKV), stream-copied into the result.
-
-> **Not included: AudioSR and Demucs (music separation / AI upmix).** Both need
-> `torchaudio`, whose last release (2.11.1) has no build that loads against the
-> torch 2.12 that ships with this app (`libtorchaudio.pyd` fails to load), and
-> AudioSR also pins an old numpy/transformers and carries 6.2 GB of weights. The
-> audio pass above therefore uses FFmpeg-native processing only.
+audio is AAC 256k in `.m4a` (MP4; 512k for the 8-channel mode) or FLAC (MKV),
+stream-copied into the result.
 
 ## Performance notes
 

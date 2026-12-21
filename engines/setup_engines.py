@@ -73,6 +73,13 @@ KANDINSKY_PKG = (
     "https://github.com/kandinskylab/kandinsky-6-sr/archive/6544fab5c606f0404246fb142b5bbd5fea89ba10.zip"
 )
 KANDINSKY_HF = "kandinskylab/Kandinsky-6.0-VSR-2.0-distilled2steps-Diffusers"
+KANDINSKY_IMAGESR_PKG = (
+    "kandinsky-image-sr @ git+https://github.com/kandinskylab/kandinsky-image-sr"
+    "@f8119222e190be41486adda7c5153751c198ff39"
+)
+KANDINSKY_IMAGESR_HF = "kandinskylab/Kandinsky-ImageSR-2.0-Flash"
+
+AUDIOSR_HF = ("haoheliu/audiosr_basic", "haoheliu/audiosr_speech")
 
 WANGP_REPO = "https://github.com/deepbeepmeep/WanGP/archive/5c3d1d9eff572128397cd26bcc5d6adaca38549a.zip"
 
@@ -80,7 +87,7 @@ PYPI = "https://pypi.org/simple"
 TORCH_CU128 = "https://download.pytorch.org/whl/cu128"
 TORCH_CU130 = "https://download.pytorch.org/whl/cu130"
 
-ENGINES = ("relayvsr", "vosr", "kandinsky", "ltx")
+ENGINES = ("relayvsr", "vosr", "kandinsky", "ltx", "audio")
 
 
 # -- helpers -------------------------------------------------------------------
@@ -108,6 +115,8 @@ def uv_env() -> dict:
         UV_PYTHON_PREFERENCE="only-managed",
         UV_LINK_MODE="copy",
         HF_HUB_DISABLE_SYMLINKS_WARNING="1",
+        # plain HTTPS downloads: the xet transfer backend stalled on a 6 GB file
+        HF_HUB_DISABLE_XET=os.environ.get("HF_HUB_DISABLE_XET", "1"),
         PYTHONIOENCODING="utf-8",
     )
     return env
@@ -240,6 +249,8 @@ def install_kandinsky(with_weights: bool) -> None:
     pip("kandinsky", "torch==2.10.0", "torchvision==0.25.0", index=TORCH_CU128)
     run([find_uv(), "pip", "install", "--python", str(vp), "triton-windows>=3.6,<3.7"], check=False)
     pip("kandinsky", KANDINSKY_PKG)
+    # Kandinsky ImageSR 2.0 Flash: one-step image SR applied per video frame
+    pip("kandinsky", KANDINSKY_IMAGESR_PKG)
     app = APPS / "kandinsky"
     app.mkdir(parents=True, exist_ok=True)
     if with_weights:
@@ -250,6 +261,7 @@ def install_kandinsky(with_weights: bool) -> None:
         code = (
             "from huggingface_hub import snapshot_download\n"
             f"print(snapshot_download({KANDINSKY_HF!r}))\n"
+            f"print(snapshot_download({KANDINSKY_IMAGESR_HF!r}, allow_patterns=['model_index.json', 'transformer/*', 'vae/*']))\n"
         )
         run([str(vp), "-c", code], cwd=app, env=env)
 
@@ -265,11 +277,43 @@ def install_ltx(with_weights: bool) -> None:
         log("ltx: WanGP downloads the LTX-2.5 model files itself on the first upscale run")
 
 
+def install_audio(with_weights: bool) -> None:
+    """Audio engine: Demucs (stem separation) + AudioSR (48 kHz super-resolution).
+
+    Python 3.11 is required: AudioSR 0.0.7 pins numpy<=1.23.5, librosa==0.9.2 and
+    transformers==4.30.2 (numpy 1.23.5 has no cp312+ wheels).  torchaudio 2.10 matches
+    torch 2.10; the app venv (torch 2.12 / py3.14) cannot load torchaudio at all.
+    """
+    vp = ensure_venv("audio", "3.11")
+    pip("audio", "torch==2.10.0", "torchaudio==2.10.0", "torchvision==0.25.0", index=TORCH_CU128)
+    pip("audio", "demucs")
+    pip("audio", "audiosr")
+    # audiosr's utilities import matplotlib but it is not declared; pin numpy so the
+    # resolver cannot bump it past audiosr's numpy<=1.23.5
+    pip("audio", "numpy==1.23.5", "matplotlib")
+    # librosa 0.9.2 (pinned by audiosr) imports pkg_resources, removed in setuptools >= 81
+    pip("audio", "setuptools<81")
+    app = APPS / "audio"
+    app.mkdir(parents=True, exist_ok=True)
+    if with_weights:
+        hf_home = app / "hf"
+        hf_home.mkdir(parents=True, exist_ok=True)
+        env = uv_env()
+        env["HF_HOME"] = str(hf_home)
+        code = (
+            "from huggingface_hub import hf_hub_download\n"
+            f"for repo in {AUDIOSR_HF!r}:\n"
+            "    print('ok', hf_hub_download(repo, 'pytorch_model.bin'))\n"
+        )
+        run([str(vp), "-c", code], cwd=app, env=env)
+
+
 INSTALLERS = {
     "relayvsr": install_relayvsr,
     "vosr": install_vosr,
     "kandinsky": install_kandinsky,
     "ltx": install_ltx,
+    "audio": install_audio,
 }
 
 
@@ -287,9 +331,19 @@ def engine_ready(engine: str) -> bool:
         app = APPS / "vosr"
         return (app / "inference_vosr_onestep.py").exists() and (app / "preset" / "ckpts" / "VOSR2" / "checkpoints" / "ema_model.safetensors").exists()
     if engine == "kandinsky":
-        return (APPS / "kandinsky" / "hf").exists()
+        hf = APPS / "kandinsky" / "hf" / "hub"
+        return hf.exists() and any(p.name.startswith("models--kandinskylab--Kandinsky-6.0") for p in hf.iterdir())
     if engine == "ltx":
         return (APPS / "wangp" / "wgp.py").exists()
+    if engine == "audio":
+        hf = APPS / "audio" / "hf" / "hub"
+        sp = venv_dir("audio") / "Lib" / "site-packages"
+        return (
+            hf.exists()
+            and any(p.name.startswith("models--haoheliu--audiosr_basic") for p in hf.iterdir())
+            and (sp / "audiosr").exists()
+            and (sp / "demucs").exists()
+        )
     return False
 
 

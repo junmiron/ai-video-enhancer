@@ -6,10 +6,10 @@ audio file given by ``AudioConfig.source``) and writes an encoded audio file
 (AAC in ``.m4a`` for mp4, FLAC for mkv) that the final encode stream-copies in
 place of the passthrough track.
 
-Why not AudioSR / Demucs here: both need ``torchaudio``, and torchaudio's last
-release (2.11.1) has no build that loads against torch 2.12 (verified:
-``libtorchaudio.pyd`` fails to load).  Everything in this module works with
-FFmpeg alone, so it runs on CPU and GPU machines alike.
+The FFmpeg modes work with FFmpeg alone (CPU and GPU machines alike).  The
+AudioSR + Demucs modes (``separate_sr_remix`` / ``separate_sr_multichannel``)
+need ``torchaudio``, which has no build that loads against the app venv's
+torch 2.12, so they run in ``engines/venv_audio`` (see ``engine_audio.py``).
 """
 from __future__ import annotations
 
@@ -23,8 +23,16 @@ from ..ingest import find_ffmpeg, probe_audio, run_hidden
 
 log = logging.getLogger(__name__)
 
-#: Enhancement modes.
-MODES = ("denoise", "upsample48k", "denoise_upsample48k", "loudnorm")
+#: Enhancement modes (FFmpeg-only), plus the engine modes handled by
+#: :mod:`aive.stages.audio.engine_audio` (Demucs separation + AudioSR, engines/venv_audio).
+MODES = (
+    "denoise",
+    "upsample48k",
+    "denoise_upsample48k",
+    "loudnorm",
+    "separate_sr_remix",
+    "separate_sr_multichannel",
+)
 #: Denoise choices: RNNoise neural models (FFmpeg arnndn) or FFmpeg's own afftdn.
 DENOISE_CHOICES = ("rnnoise_sh", "rnnoise_mp", "afftdn")
 #: Streaming loudness target (EBU R128).
@@ -36,9 +44,13 @@ class AudioConfig:
     """User-facing audio enhancement settings."""
 
     enabled: bool = False
-    mode: str = "denoise"  # denoise | upsample48k | denoise_upsample48k | loudnorm
+    mode: str = "denoise"  # one of MODES
     denoise: str = "rnnoise_sh"  # rnnoise_sh | rnnoise_mp | afftdn
     source: str | None = None  # external audio file instead of the video's own track
+    # engine modes (separate_sr_remix | separate_sr_multichannel):
+    sr_model: str = "basic"  # AudioSR checkpoint: basic | speech | none
+    sr_steps: int = 50  # AudioSR DDIM steps
+    stems: tuple[str, ...] = ("vocals", "drums", "bass", "other")
 
 
 def _escape_filter_path(path: str | Path) -> str:
@@ -85,6 +97,12 @@ def enhance_audio(
     if not streams:
         log.info("Audio enhancement: %s has no audio stream; skipping.", source)
         return None
+    from .engine_audio import ENGINE_AUDIO_MODES
+
+    if cfg.mode in ENGINE_AUDIO_MODES:
+        from .engine_audio import separate_and_enhance
+
+        return separate_and_enhance(source, out_base, cfg, container=container)
     chain = audio_filter_chain(cfg)
     out_base = Path(out_base)
     out_base.parent.mkdir(parents=True, exist_ok=True)
