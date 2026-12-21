@@ -77,13 +77,6 @@ class UpscaleConfig:
     scale: int | None = None  # target output scale; None -> the model's native scale
     passes: list[SRPassConfig] = field(default_factory=list)  # staged multi-pass sequence
     backend: str = "auto"  # auto | tensorrt | cuda | onnx
-    # TaoMate-RefVSR (file-based, reference-guided): prompt, reference photos, sampling
-    taomate_prompt: str = ""
-    taomate_refs: list[str] = field(default_factory=list)
-    taomate_hd_ref: str | None = None
-    taomate_steps: int = 2
-    taomate_sigma: float = 0.5
-    taomate_seed: int = 42
 
 
 class SRRunner:
@@ -587,18 +580,8 @@ class UpscaleStage:
             from ...config import workspaces_dir
             import uuid
 
-            opts: dict = {}
-            if spec.engine == "taomate":
-                opts = dict(
-                    prompt=self.cfg.taomate_prompt,
-                    refs=tuple(self.cfg.taomate_refs or ()),
-                    hd_ref=self.cfg.taomate_hd_ref,
-                    steps=self.cfg.taomate_steps,
-                    sigma=self.cfg.taomate_sigma,
-                    seed=self.cfg.taomate_seed,
-                )
-            runner = EngineFileRunner(model_name, scale=native, **opts)
-            work = workspaces_dir() / f"engine_{spec.engine}" / uuid.uuid4().hex[:8]
+            runner = EngineFileRunner(model_name, scale=native)
+            work = workspaces_dir() / "engine_ltx" / uuid.uuid4().hex[:8]
             try:
                 out = runner.run(iter(buf), cur_w, cur_h, work, expected=len(buf))
             finally:

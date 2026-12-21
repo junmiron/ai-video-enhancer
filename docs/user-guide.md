@@ -210,7 +210,6 @@ the UI tooltips. Full audit with verification dates: [docs/licenses.md](licenses
 | Kandinsky-6-SR x2 / x4 | MIT (Kandinsky Lab) | own venv `engines/venv_kandinsky` | KVAE + latent upscaler + 2-step DiT; clips of 121 frames with 8-frame cross-fade. Install: `python engines/setup_engines.py kandinsky` (~17.5 GB). |
 | Kandinsky ImageSR 2.0 Flash x2 / x4 | MIT (Kandinsky Lab) | same `engines/venv_kandinsky` | One-step, prompt-free image SR (2B, creativity 4, sliding 31×31 attention) applied per frame — fast detail enhancer, no temporal model. Same install command (+4.3 GB weights). |
 | LTX-2.5 x2 (WanGP) | WanGP / LTX-2 Community licences | own venv `engines/venv_ltx` | Generative upscale through WanGP video post-processing; models download on first use. Install: `python engines/setup_engines.py ltx`. |
-| TaoMate-RefVSR x2 / x3 / x4 | MiniMax H3 Community License — academic research / demo only, **no commercial use** | own venv `engines/venv_taomate` | Reference-guided two-step generative SR to 2K on MiniMax-H3 Ref2VA: restores lettering/textures from reference photos + a prompt. Whole-clip model (per scene segment, 24 fps output). Install: `python engines/setup_engines.py taomate` (~144 GB base + 3.9 GB adapter; needs ~150 GB free). |
 | SeedVR2-3B *(experimental)* | Apache-2.0 (ByteDance) | CUDA only | One-step diffusion video restoration transformer — runs temporal clips through a Video-VAE + NaDiT denoise with wavelet color-fix blending onto the input frames. Highest quality/detail but heavy (~14 GB weights across 4 files, ≥12 GiB free VRAM; slowest of the lineup). See [docs/seedvr2.md](seedvr2.md) for how it works and its status. |
 
 **Frame interpolation**
@@ -293,28 +292,6 @@ The separated stems are kept in the job store under `audio_enhanced_engine/stems
 (audio or video); with enhancement enabled that file is processed instead. Output
 audio is AAC 256k in `.m4a` (MP4; 512k for the 8-channel mode) or FLAC (MKV),
 stream-copied into the result.
-
-## TaoMate-RefVSR (reference-guided 2K restoration)
-
-`taomate_x2`, `taomate_x3` and `taomate_x4` upscale with TaoMate-RefVSR on the
-MiniMax-H3 Ref2VA backbone. Configure it in Settings → **TaoMate-RefVSR**:
-
-- **Restoration prompt** (required): describe the subject, materials and what each
-  reference should guide — e.g. "A tea tin with printed lettering; use `<Picture 1>`
-  as the reference for the label text and the tin's material texture. Preserve
-  framing, motion and lighting."
-- **Reference images**: one or more high-resolution photos, separated by `;`, in
-  the same order as `<Picture 1>`, `<Picture 2>` … in the prompt (optional).
-- **HD opening frame**: a high-resolution frame matching the first video frame,
-  used as a read-only prefix (optional; disconnect if it does not match).
-- **Euler steps** (2 default, 1 fastest), **sigma** (0.5) and **seed** (42).
-
-The model processes each scene segment as one clip at 24 fps (the output is
-resampled to the segment's frame count) and needs ~50 GB of free system RAM with
-`--low-vram` CPU offload. Because the 144 GB base is reloaded per segment, long
-videos with many scene cuts are slow — turn scene-cut detection off or use short
-clips. Weights are under the MiniMax H3 Community License (academic research and
-demonstration only, no commercial use).
 
 ## Performance notes
 

@@ -41,9 +41,7 @@ def test_format_size():
 
 
 def test_manifest_has_download_sizes():
-    # engine-backed models (engines/ venvs) are installed by engines/setup_engines.py and are
-    # not offered in the download chooser, so their sizes (e.g. TaoMate 148 GB) are not bounded here
-    models = [m for m in list_models() if m.kind not in ("engine", "engine_file")]
+    models = list_models()
     with_size = [m for m in models if m.size_bytes > 0]
     assert len(with_size) >= 25, "tools/fetch_model_sizes.py should have filled size_bytes"
     assert all(0 <= m.size_bytes < 40 * 2**30 for m in models)

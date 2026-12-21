@@ -88,27 +88,13 @@ DEFORMER_PKG = "deformer @ git+https://github.com/facebookresearch/DeFormer@4799
 DEFORMER_HF = "facebook/DeFormer"
 DEFORMER_FILES = ("deformer_m.pt", "deformer_s.pt", "deformer_paper.pt", "deformer_paper_adv.pt")
 
-# TaoMate-RefVSR (TaoLiveAIGC): reference-guided two-step video SR on MiniMax-H3 Ref2VA.
-# The comfyui branch carries the single-GPU --low-vram runner (streams Qwen text encoder and
-# H3 transformer blocks from CPU, no torch.distributed), which is what a 32 GB card needs.
-TAOMATE_REPO = "https://github.com/TaoLiveAIGC/TaoMate-RefVSR"
-TAOMATE_SHA = "473f0d997fa844d999a633397bc6ea0a0796e4b2"
-TAOMATE_PKG = f"taomate-refvsr @ git+{TAOMATE_REPO}@{TAOMATE_SHA}"
-TAOMATE_DEPS = (
-    "transformers==4.57.6", "diffusers==0.35.2", "huggingface-hub>=0.34,<1", "safetensors>=0.4.5",
-    "einops>=0.8", "numpy>=1.24,<3", "Pillow>=10", "av>=14", "PyYAML>=6",
-)
-TAOMATE_H3_HF = "MiniMaxAI/MiniMax-H3"
-TAOMATE_H3_REV = "12253298adb81e36757eabebb81d2ba1c0cc70cc"  # the revision the README pins
-TAOMATE_HF = "TaoLiveAIGC/TaoMate-RefVSR"
-
 WANGP_REPO = "https://github.com/deepbeepmeep/WanGP/archive/5c3d1d9eff572128397cd26bcc5d6adaca38549a.zip"
 
 PYPI = "https://pypi.org/simple"
 TORCH_CU128 = "https://download.pytorch.org/whl/cu128"
 TORCH_CU130 = "https://download.pytorch.org/whl/cu130"
 
-ENGINES = ("relayvsr", "vosr", "kandinsky", "ltx", "audio", "taomate")
+ENGINES = ("relayvsr", "vosr", "kandinsky", "ltx", "audio")
 
 
 # -- helpers -------------------------------------------------------------------
@@ -339,44 +325,12 @@ def install_audio(with_weights: bool) -> None:
         run([str(vp), "-c", code], cwd=app, env=env)
 
 
-def install_taomate(with_weights: bool) -> None:
-    """TaoMate-RefVSR: reference-guided two-step video SR on MiniMax-H3 Ref2VA.
-
-    Weights: MiniMax-H3 Ref2VA/* (144 GB, the README's pinned revision) + the TaoMate
-    adapter/upsampler/config (3.86 GB). The comfyui branch's --low-vram runner streams the
-    Qwen text encoder and H3 transformer blocks from CPU (peak ~19 GiB VRAM for a 121-frame
-    854x480 -> 2560x1440 clip), so it runs on one 32 GB GPU.
-    """
-    vp = ensure_venv("taomate", "3.12")
-    pip("taomate", "torch==2.10.0", "torchvision==0.25.0", "torchaudio==2.10.0", index=TORCH_CU128)
-    pip("taomate", *TAOMATE_DEPS)
-    pip("taomate", "--no-deps", TAOMATE_PKG)
-    app = APPS / "taomate"
-    app.mkdir(parents=True, exist_ok=True)
-    if with_weights:
-        hf_home = app / "hf"
-        hf_home.mkdir(parents=True, exist_ok=True)
-        env = uv_env()
-        env["HF_HOME"] = str(hf_home)
-        w = app / "weights"
-        code = (
-            "from huggingface_hub import snapshot_download\n"
-            f"print(snapshot_download({TAOMATE_H3_HF!r}, revision={TAOMATE_H3_REV!r}, "
-            f"allow_patterns=['Ref2VA/*'], local_dir={str(w / 'MiniMax-H3')!r}))\n"
-            f"print(snapshot_download({TAOMATE_HF!r}, "
-            f"allow_patterns=['adapter.safetensors', 'upsampler.safetensors', 'config.json'], "
-            f"local_dir={str(w / 'TaoMate-RefVSR')!r}))\n"
-        )
-        run([str(vp), "-c", code], cwd=app, env=env)
-
-
 INSTALLERS = {
     "relayvsr": install_relayvsr,
     "vosr": install_vosr,
     "kandinsky": install_kandinsky,
     "ltx": install_ltx,
     "audio": install_audio,
-    "taomate": install_taomate,
 }
 
 
@@ -398,17 +352,6 @@ def engine_ready(engine: str) -> bool:
         return hf.exists() and any(p.name.startswith("models--kandinskylab--Kandinsky-6.0") for p in hf.iterdir())
     if engine == "ltx":
         return (APPS / "wangp" / "wgp.py").exists()
-    if engine == "taomate":
-        w = APPS / "taomate" / "weights"
-        sp = venv_dir("taomate") / "Lib" / "site-packages"
-        return (
-            (sp / "h3vsr").exists()
-            and (w / "MiniMax-H3" / "Ref2VA" / "transformer" / "config.json").exists()
-            and (w / "MiniMax-H3" / "Ref2VA" / "text_encoder" / "config.json").exists()
-            and (w / "TaoMate-RefVSR" / "adapter.safetensors").exists()
-            and (w / "TaoMate-RefVSR" / "upsampler.safetensors").exists()
-            and (w / "TaoMate-RefVSR" / "config.json").exists()
-        )
     if engine == "audio":
         hf = APPS / "audio" / "hf" / "hub"
         sp = venv_dir("audio") / "Lib" / "site-packages"
