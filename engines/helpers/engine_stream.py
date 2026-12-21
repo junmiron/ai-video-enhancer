@@ -597,18 +597,38 @@ def run_kandinsky(a, io: FramedIO) -> None:
 
     pending = None  # last O output frames of the previous clip (float32, cross-fade)
     buf: list[np.ndarray] = []
-    eof = False
+
+    def _flush_pending() -> None:
+        nonlocal pending
+        if pending is not None:
+            for i in range(pending.shape[0]):
+                io.write_frame(np.clip(np.round(pending[i]), 0, 255).astype(np.uint8).tobytes())
+            pending = None
+
+    # One process serves every stream (scene segment) of the job: END ends the current
+    # stream and the loop goes back to waiting for the next one; QUIT exits.
     while True:
+        eof = False
+        quit_now = False
         while len(buf) < L and not eof:
             msg = io.read_msg()
-            if msg in (END, QUIT):
+            if msg == QUIT:
+                quit_now = True
+                break
+            if msg == END:
                 eof = True
-            else:
-                buf.append(np.frombuffer(msg, dtype=np.uint8).reshape(H, W, 3))
-        if not buf:
-            break
-        if pending is not None and len(buf) <= O:
-            break  # only the overlap is left: already written
+                break
+            buf.append(np.frombuffer(msg, dtype=np.uint8).reshape(H, W, 3))
+        if quit_now:
+            _flush_pending()
+            return
+        if not buf or (eof and pending is not None and len(buf) <= O):
+            # end of stream (or only the overlap of the previous clip is left)
+            _flush_pending()
+            buf = []
+            if eof:
+                io.write_end()
+            continue
         t1 = time.time()
         out = upscale(buf)
         n = out.shape[0]
@@ -628,12 +648,11 @@ def run_kandinsky(a, io: FramedIO) -> None:
             io.write_frame(np.ascontiguousarray(out[i]).tobytes())
         pending = out[end:].astype(np.float32) if (keep > 0 and end < n) else None
         buf = buf[len(buf) - O:] if (not eof and O > 0) else []
-        written = end
-        log(f"clip of {n} frames: {written} written in {time.time() - t1:.1f}s")
-    if pending is not None:
-        for i in range(pending.shape[0]):
-            io.write_frame(np.clip(np.round(pending[i]), 0, 255).astype(np.uint8).tobytes())
-    io.write_end()
+        log(f"clip of {n} frames: {end} written in {time.time() - t1:.1f}s")
+        if eof:
+            _flush_pending()
+            io.write_end()
+            buf = []
 
 
 # ---------------------------------------------------------------------------
