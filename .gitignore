@@ -38,3 +38,10 @@ packaging/build/
 # session scratchpad (temporary scripts/logs) and release zips (generated artifacts)
 scratchpad/
 ai-video-enhancer-release.zip
+
+# Heavy video-SR engine venvs / code / weights (engines/setup_engines.py recreates them)
+engines/venv_*/
+engines/apps/
+engines/python/
+engines/cache/
+engines/helpers/__pycache__/

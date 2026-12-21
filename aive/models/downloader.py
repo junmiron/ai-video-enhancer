@@ -173,6 +173,11 @@ def download_model(
     """Download (or return cached) weights for `info`. Returns the local path."""
     from ..config import model_cache_dir
 
+    if info.kind in ("engine", "engine_file"):
+        from ..stages.upscale.engine_runner import engine_hint
+
+        raise DownloadError(engine_hint(info.name))
+
     if not info.urls and not info.bundled and not info.files:
         raise DownloadError(
             f"{info.name}: no download URLs configured "
@@ -353,6 +358,12 @@ def cached_weights_path(info: ModelInfo, dest_dir: str | Path | None = None) -> 
     For multi-file bundles this is the directory holding all extracted files.
     """
     from ..config import model_cache_dir
+
+    if info.kind in ("engine", "engine_file"):
+        # engine models live in engines/apps/<engine> (engines/setup_engines.py)
+        from ..stages.upscale.engine_runner import engine_installed
+
+        return (model_cache_dir() / info.name / info.version) if engine_installed(info.name) else None
 
     base = Path(dest_dir) if dest_dir else model_cache_dir() / info.name / info.version
     if info.bundled:

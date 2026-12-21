@@ -153,6 +153,11 @@ def run_depth_pass(
                 "temporal (clip) diffusion model. Pick a per-frame model for the pipeline "
                 "SR stage or disable depth post-upscale."
             )
+        if sr_info.kind in ("engine", "engine_file"):
+            raise RuntimeError(
+                f"Depth post-upscale needs a per-frame SR model, but '{sr_name}' runs in an external engine "
+                "(engines/). Pick a per-frame model for the depth post-upscale or disable it."
+            )
         weights = download_model(sr_info)
         native_scale = sr_spec_for(sr_name).scale
         target_scale = cfg.sr_scale or native_scale

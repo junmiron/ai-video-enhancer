@@ -39,6 +39,11 @@ output on top.
   resampling in between; a **second configurable pass** (model + scale) is
   selectable in Settings, and passes spool to disk + unload between stages so
   they never co-reside in VRAM.
+- **Heavy diffusion video-SR engines** (own venvs under `engines/`, set up with
+  `python engines/setup_engines.py`): **RelayVSR x4** ("RazorNext"), **VOSR 2.0
+  x2** ("VisionNext"), **Kandinsky-6-SR x2/x4** and **LTX-2.5 x2** through WanGP —
+  each runs as a child process in its own Python/torch/diffusers generation and
+  streams frames to the app, so the model loads once per job.
 - **Temporal video-restoration SR** (clip models, CUDA): VRT x4, RVRT x4,
   BasicVSR++ x4 and RealBasicVSR x4 run windowed over the clip (linear overlap crossfade, 64-px
   aligned padding) — bounded memory, no per-clip full-length buffering.

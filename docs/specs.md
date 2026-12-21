@@ -54,6 +54,39 @@
 - **Implementation**: `aive/stages/upscale/_realbasicvsr_arch.py`, reusing the MMEditing-lineage helpers already vendored for BasicVSR++ (`_basicvsr_pp_arch`: flow_warp, PixelShufflePack, ResidualBlocksWithInputConv, SPyNet). Runs as a sliding-window clip model (`_VIDEO_RESTORE_WINDOWS["realbasicvsr_x4"] = (16, 4)`), fp32. Checkpoint: `realbasicvsr_c64b20_1x30x8_lr5e-5_150k_reds_20211104-52f77c2c.pth` (148.2 MB); the loader prefers the `generator_ema.` weights, matching the official `is_use_ema=True` inference.
 - **License**: Apache-2.0 (OpenMMLab MMEditing).
 
+### 1.7 External diffusion engines (own venvs under `engines/`)
+
+These engines pin their own torch/diffusers generation and Python version, so they
+cannot run in the app venv. `engines/setup_engines.py` gives each one its own venv,
+code folder and weights (all gitignored), and the app runs it as a child process
+(`aive/stages/upscale/engine_runner.py`):
+
+| Manifest model | Engine | Venv | Native scale | Weights |
+|---|---|---|---|---|
+| `relayvsr_x4` | RelayVSR (kopperx/RelayVSR, Apache-2.0) — "RazorNext" | `engines/venv_relayvsr` (py3.12, torch 2.10 cu128, diffusers 0.37.1) | x4 | 10.2 GB (`wan.safetensors` + `flash.safetensors`) |
+| `vosr_x2` | VOSR 2.0 (cswry/VOSR, Apache-2.0) — "VisionNext" | `engines/venv_vosr` (py3.12, torch 2.10 cu128, diffusers 0.35.0) | x2 | ~7 GB (VOSR2 EMA + Qwen-Image VAE + DINOv2-L) |
+| `kandinsky_x2`, `kandinsky_x4` | Kandinsky-6-SR 2.0 (Kandinsky Lab, MIT) | `engines/venv_kandinsky` (py3.12, torch 2.10 cu128, diffusers >= 0.42) | x2 / x4 | ~17.5 GB (diffusers bundle) |
+| `ltx25_x2` | LTX-2.5 upscale via WanGP (WanGP / LTX-2 Community licences) | `engines/venv_ltx` (py3.11, torch 2.10 cu130, torchaudio) | x2 | downloaded by WanGP on first use |
+
+- **Streaming engines** (RelayVSR, VOSR 2.0, Kandinsky-6-SR): one long-lived child
+  process per pass speaks the framed RGB24 protocol of
+  `engines/helpers/engine_stream.py` (`[u32 size][payload]` on stdin/stdout; size 0
+  = end of stream, `0xFFFFFFFF` = quit). The process is kept across scene segments,
+  so the model loads once per job. RelayVSR uses Triton (`triton-windows`) when it
+  imports, else an exact PyTorch SDPA fallback for its Wan spatial attention and
+  Flash local attention. VOSR runs fp32 with tiled latent inference (tile 512).
+  Kandinsky runs clips of 121 frames (1 + 8k alignment) with an 8-frame cross-fade.
+- **File-based engine** (LTX-2.5): a segment is written to a temporary lossless
+  video, upscaled through WanGP's headless API
+  (`submit_media_postprocessing(..., spatial_upsampling="ltx25*2")`) and decoded
+  back; the frame count is resampled to the segment's expected count.
+- **Engine models are not downloaded by the model chooser**; `download_model`
+  raises with the exact `setup_engines.py <engine>` command when an engine is
+  missing, and the model chooser dialog hides them.
+- **Registry**: `kind: "engine"` (streaming) / `"engine_file"` (LTX) in the
+  manifest; native scale from `engine_runner.ENGINE_SPECS`. A requested scale
+  different from the native one is reached with one LANCZOS resize.
+
 ---
 
 ## Spec 2: Best Modern Open-Source Frame Interpolation Models (Transformer & Diffusion)

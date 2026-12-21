@@ -817,6 +817,86 @@
       "recommended_for": "RNNoise — marathon-prescription (stronger) - FFmpeg arnndn neural audio denoiser",
       "notes": "A stronger RNNoise model: more aggressive noise removal, may soften quiet consonants and reverb tails. Runs inside FFmpeg's arnndn filter (CPU only, ~300 KB).",
       "size_bytes": 296861
+    },
+    {
+      "name": "relayvsr_x4",
+      "task": "sr",
+      "kind": "engine",
+      "version": "RelayVSR x4 (engines/venv_relayvsr)",
+      "min_vram_gb": 16,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "Apache-2.0 (kopperx/RelayVSR)",
+      "recommended_for": "collaborative streaming 4x real-world video super-resolution (Wan keyframes + Flash decoder) — \"RazorNext\" in FFmpeg Forge",
+      "notes": "RelayVSR (kopperx/RelayVSR): sparse Wan keyframes + a compact Flash conditional decoder stream frames at 4x with temporal consistency. Runs in its own venv (engines/venv_relayvsr): install with 'python engines/setup_engines.py relayvsr' (code + 10.2 GB weights). Streaming engine: one frame in, one frame out, 16-frame keyframe window.",
+      "size_bytes": 10190000000
+    },
+    {
+      "name": "vosr_x2",
+      "task": "sr",
+      "kind": "engine",
+      "version": "VOSR 2.0 (engines/venv_vosr)",
+      "min_vram_gb": 12,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "Apache-2.0 (cswry/VOSR)",
+      "recommended_for": "one-step DiT video super-resolution x2 — \"VisionNext\" in FFmpeg Forge",
+      "notes": "VOSR 2.0 (cswry/VOSR): Qwen-Image VAE + DINOv2 features + one-step 1.4B LightningDiT with tiled latent inference and wavelet colour fix. Runs in its own venv (engines/venv_vosr): install with 'python engines/setup_engines.py vosr' (code + ~7 GB weights). Stateless per frame.",
+      "size_bytes": 7000000000
+    },
+    {
+      "name": "kandinsky_x2",
+      "task": "sr",
+      "kind": "engine",
+      "version": "Kandinsky-6-SR 2.0 x2 (engines/venv_kandinsky)",
+      "min_vram_gb": 16,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "MIT (Kandinsky Lab); model weights under the Kandinsky 6 licence",
+      "recommended_for": "Kandinsky 6.0 Video Super-Resolution x2 (KVAE + latent upscaler + 2-step DiT) — \"Kandinsky Upscaler\" in FFmpeg Forge",
+      "notes": "Kandinsky-6-SR (kandinskylab): clips of 121 frames with an 8-frame cross-fade overlap. Runs in its own venv (engines/venv_kandinsky): install with 'python engines/setup_engines.py kandinsky' (code + ~17.5 GB weights).",
+      "size_bytes": 17480000000
+    },
+    {
+      "name": "kandinsky_x4",
+      "task": "sr",
+      "kind": "engine",
+      "version": "Kandinsky-6-SR 2.0 x4 (engines/venv_kandinsky)",
+      "min_vram_gb": 16,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "MIT (Kandinsky Lab); model weights under the Kandinsky 6 licence",
+      "recommended_for": "Kandinsky 6.0 Video Super-Resolution x4 (KVAE + latent upscaler + 2-step DiT) — \"Kandinsky Upscaler\" in FFmpeg Forge",
+      "notes": "Kandinsky-6-SR x4 (kandinskylab): clips of 121 frames with an 8-frame cross-fade overlap. Runs in its own venv (engines/venv_kandinsky): install with 'python engines/setup_engines.py kandinsky' (code + ~17.5 GB weights).",
+      "size_bytes": 17480000000
+    },
+    {
+      "name": "ltx25_x2",
+      "task": "sr",
+      "kind": "engine_file",
+      "version": "LTX-2.5 x2 (WanGP, engines/venv_ltx)",
+      "min_vram_gb": 24,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "WanGP Community License 2.0; LTX-2 Community License (Lightricks)",
+      "recommended_for": "LTX-2.5 generative video upscale x2 through WanGP video post-processing",
+      "notes": "LTX-2.5 upscale via WanGP (deepbeepmeep/WanGP): each segment is upscaled as a video file; WanGP downloads the LTX-2.5 model files on first use. Runs in its own venv (engines/venv_ltx, Python 3.11 + CUDA 13 torch): install with 'python engines/setup_engines.py ltx'.",
+      "size_bytes": 0
     }
   ]
 }

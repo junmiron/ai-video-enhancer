@@ -1,0 +1,326 @@
+#!/usr/bin/env python
+"""Set up the heavy video-SR engines in their own venvs under ``engines/``.
+
+The main app venv (torch 2.12, Python 3.14) cannot host these engines: each one
+pins its own torch/diffusers generation and Python version.  This script gives
+every engine its own isolated venv + code folder + weights, all inside
+``engines/`` (gitignored), driven by the same ``uv`` that builds the launcher.
+
+Engines
+-------
+  relayvsr   RelayVSR x4        (Apache-2.0)  "RazorNext" in FFmpeg Forge
+  vosr       VOSR 2.0           (Apache-2.0)  "VisionNext" in FFmpeg Forge
+  kandinsky  Kandinsky-6-SR     (MIT)         "Kandinsky Upscaler"
+  ltx        LTX-2.5 via WanGP  (LTX-2 / WanGP Community licences)
+
+Layout (created here)::
+
+    engines/
+      venv_<engine>/        Python + pinned wheels per engine
+      apps/<engine>/        engine code + weights
+      python/               uv-managed Python interpreters
+      cache/uv/             shared uv download cache
+
+Usage::
+
+    python engines/setup_engines.py                 # all engines, with weights
+    python engines/setup_engines.py relayvsr vosr   # selected engines
+    python engines/setup_engines.py --skip-weights  # venv + code only
+    python engines/setup_engines.py --status        # print what is installed
+
+Only the Python standard library is used, so the main app interpreter can run it.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+import zipfile
+from pathlib import Path
+
+ENGINES_DIR = Path(__file__).resolve().parent
+REPO_ROOT = ENGINES_DIR.parent
+PY_DIR = ENGINES_DIR / "python"
+UV_CACHE = ENGINES_DIR / "cache" / "uv"
+APPS = ENGINES_DIR / "apps"
+
+# -- pinned sources (same revisions FFmpeg Forge's installers use) -------------
+
+RELAYVSR_REPO = "https://github.com/kopperx/RelayVSR/archive/e856773350f53036d825404c9ea9228e6dffadca.zip"
+RELAYVSR_HF = "kopper/RelayVSR"
+RELAYVSR_REV = "d43dc5545f9a3bd1c7730b68ebff4ab1f9199bd1"
+RELAYVSR_FILES = ["wan.safetensors", "flash.safetensors"]
+
+VOSR_REPO = "https://github.com/cswry/VOSR/archive/516f292b99cf23c76fdc33351e86dc4f97711fe8.zip"
+VOSR_HF = "CSWRY/VOSR"
+VOSR_FILES = [
+    "VOSR2/args.json",
+    "VOSR2/checkpoints/ema_model.safetensors",
+    "Qwen-Image-vae-2d/config.json",
+    "Qwen-Image-vae-2d/diffusion_pytorch_model.safetensors",
+    "torch_cache/checkpoints/dinov2_vitl14_pretrain.pth",
+]
+
+KANDINSKY_PKG = (
+    "kandinsky-6-sr @ "
+    "https://github.com/kandinskylab/kandinsky-6-sr/archive/6544fab5c606f0404246fb142b5bbd5fea89ba10.zip"
+)
+KANDINSKY_HF = "kandinskylab/Kandinsky-6.0-VSR-2.0-distilled2steps-Diffusers"
+
+WANGP_REPO = "https://github.com/deepbeepmeep/WanGP/archive/5c3d1d9eff572128397cd26bcc5d6adaca38549a.zip"
+
+PYPI = "https://pypi.org/simple"
+TORCH_CU128 = "https://download.pytorch.org/whl/cu128"
+TORCH_CU130 = "https://download.pytorch.org/whl/cu130"
+
+ENGINES = ("relayvsr", "vosr", "kandinsky", "ltx")
+
+
+# -- helpers -------------------------------------------------------------------
+
+
+def log(msg: str) -> None:
+    print(f"[engines] {msg}", flush=True)
+
+
+def find_uv() -> str:
+    for cand in (os.environ.get("AIVE_UV"), str(REPO_ROOT / "packaging" / "build" / "uv.exe")):
+        if cand and Path(cand).exists():
+            return cand
+    found = shutil.which("uv")
+    if found:
+        return found
+    raise SystemExit("uv not found: set AIVE_UV or put uv.exe in packaging/build/")
+
+
+def uv_env() -> dict:
+    env = os.environ.copy()
+    env.update(
+        UV_PYTHON_INSTALL_DIR=str(PY_DIR),
+        UV_CACHE_DIR=str(UV_CACHE),
+        UV_PYTHON_PREFERENCE="only-managed",
+        UV_LINK_MODE="copy",
+        HF_HUB_DISABLE_SYMLINKS_WARNING="1",
+        PYTHONIOENCODING="utf-8",
+    )
+    return env
+
+
+def run(cmd: list[str], cwd: Path | None = None, env: dict | None = None, check: bool = True) -> int:
+    log("run: " + " ".join(str(c) for c in cmd[:6]) + (" ..." if len(cmd) > 6 else ""))
+    proc = subprocess.run([str(c) for c in cmd], cwd=str(cwd) if cwd else None, env=env or uv_env())
+    if check and proc.returncode != 0:
+        raise SystemExit(f"command failed (rc={proc.returncode}): {' '.join(str(c) for c in cmd[:4])}")
+    return proc.returncode
+
+
+def venv_dir(engine: str) -> Path:
+    return ENGINES_DIR / f"venv_{engine}"
+
+
+def venv_python(engine: str) -> Path:
+    return venv_dir(engine) / "Scripts" / "python.exe"
+
+
+def ensure_venv(engine: str, py: str) -> Path:
+    """Create ``engines/venv_<engine>`` with a uv-managed Python if missing."""
+    vp = venv_python(engine)
+    if vp.exists():
+        log(f"{engine}: venv exists ({venv_dir(engine)})")
+        return vp
+    uv = find_uv()
+    log(f"{engine}: creating Python {py} venv ...")
+    run([uv, "python", "install", "--no-bin", py])
+    run([uv, "venv", "--python", py, "--seed", str(venv_dir(engine))])
+    if not vp.exists():
+        raise SystemExit(f"{engine}: venv python missing after creation: {vp}")
+    return vp
+
+
+def pip(engine: str, *args: str, index: str | None = None, extra_index: str | None = None) -> None:
+    uv = find_uv()
+    cmd = [uv, "pip", "install", "--python", str(venv_python(engine))]
+    if index:
+        cmd += ["--index-url", index]
+    if extra_index:
+        cmd += ["--extra-index-url", extra_index, "--index-strategy", "unsafe-best-match"]
+    cmd += list(args)
+    run(cmd)
+
+
+def fetch_zip(url: str, dest: Path) -> None:
+    """Download a GitHub source archive and extract it into ``dest`` (top dir stripped)."""
+    if (dest / ".source").exists():
+        log(f"code present: {dest}")
+        return
+    tmp = dest.parent / (dest.name + ".zip")
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    log(f"downloading {url}")
+    urllib.request.urlretrieve(url, tmp)
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(tmp) as zf:
+        names = zf.namelist()
+        top = names[0].split("/")[0] + "/"
+        for info in zf.infolist():
+            if not info.filename.startswith(top) or info.is_dir():
+                continue
+            rel = info.filename[len(top):]
+            if not rel:
+                continue
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info) as src, open(target, "wb") as out:
+                shutil.copyfileobj(src, out)
+    tmp.unlink(missing_ok=True)
+    (dest / ".source").write_text(url + "\n", encoding="utf-8")
+    log(f"code ready: {dest}")
+
+
+def hf_files(engine: str, repo: str, files: list[str], local_dir: Path, revision: str | None = None) -> None:
+    """Download Hugging Face files into ``local_dir`` using the engine's own venv."""
+    code = (
+        "from huggingface_hub import hf_hub_download\n"
+        f"for f in {files!r}:\n"
+        f"    p = hf_hub_download({repo!r}, f, revision={revision!r}, local_dir={str(local_dir)!r})\n"
+        "    print('ok', p)\n"
+    )
+    run([str(venv_python(engine)), "-c", code], cwd=local_dir if local_dir.exists() else None)
+
+
+# -- engine installers ----------------------------------------------------------
+
+
+def install_relayvsr(with_weights: bool) -> None:
+    vp = ensure_venv("relayvsr", "3.12")
+    pip("relayvsr", "torch==2.10.0", index=TORCH_CU128)
+    pip("relayvsr", "diffusers==0.37.1", "accelerate>=1.0,<2", "einops>=0.8", "av>=17,<19",
+        "safetensors>=0.6", "numpy>=1.26", "pillow>=10", "huggingface_hub")
+    # optional: faster attention kernels on Windows; RelayVSR falls back to SDPA without it
+    run([find_uv(), "pip", "install", "--python", str(vp), "triton-windows>=3.6,<3.7"], check=False)
+    app = APPS / "relayvsr"
+    fetch_zip(RELAYVSR_REPO, app)
+    if with_weights:
+        weights = app / "weights"
+        weights.mkdir(parents=True, exist_ok=True)
+        hf_files("relayvsr", RELAYVSR_HF, RELAYVSR_FILES, weights, RELAYVSR_REV)
+
+
+def install_vosr(with_weights: bool) -> None:
+    vp = ensure_venv("vosr", "3.12")
+    pip("vosr", "torch==2.10.0", "torchvision==0.25.0", index=TORCH_CU128)
+    pip("vosr", "diffusers==0.35.0", "fairscale==0.4.13", "einops", "timm", "safetensors",
+        "pillow", "numpy", "tqdm", "huggingface_hub", "accelerate", "opencv-python")
+    app = APPS / "vosr"
+    fetch_zip(VOSR_REPO, app)
+    if with_weights:
+        ckpts = app / "preset" / "ckpts"
+        ckpts.mkdir(parents=True, exist_ok=True)
+        hf_files("vosr", VOSR_HF, VOSR_FILES, ckpts)
+        # DINOv2-L code + weights through torch.hub (lands in preset/ckpts/torch_cache)
+        code = (
+            "import torch\n"
+            "torch.hub.set_dir('preset/ckpts/torch_cache')\n"
+            "m = torch.hub.load('facebookresearch/dinov2', 'dinov2_vitl14', trust_repo=True)\n"
+            "print('DINOv2 ready')\n"
+        )
+        run([str(vp), "-c", code], cwd=app)
+
+
+def install_kandinsky(with_weights: bool) -> None:
+    vp = ensure_venv("kandinsky", "3.12")
+    pip("kandinsky", "torch==2.10.0", "torchvision==0.25.0", index=TORCH_CU128)
+    run([find_uv(), "pip", "install", "--python", str(vp), "triton-windows>=3.6,<3.7"], check=False)
+    pip("kandinsky", KANDINSKY_PKG)
+    app = APPS / "kandinsky"
+    app.mkdir(parents=True, exist_ok=True)
+    if with_weights:
+        hf_home = app / "hf"
+        hf_home.mkdir(parents=True, exist_ok=True)
+        env = uv_env()
+        env["HF_HOME"] = str(hf_home)
+        code = (
+            "from huggingface_hub import snapshot_download\n"
+            f"print(snapshot_download({KANDINSKY_HF!r}))\n"
+        )
+        run([str(vp), "-c", code], cwd=app, env=env)
+
+
+def install_ltx(with_weights: bool) -> None:
+    vp = ensure_venv("ltx", "3.11")
+    pip("ltx", "torch==2.10.0", "torchvision==0.25.0", "torchaudio==2.10.0", index=TORCH_CU130)
+    app = APPS / "wangp"
+    fetch_zip(WANGP_REPO, app)
+    pip("ltx", "-r", str(app / "requirements.txt"))
+    run([find_uv(), "pip", "install", "--python", str(vp), "triton-windows>=3.6,<3.7"], check=False)
+    if with_weights:
+        log("ltx: WanGP downloads the LTX-2.5 model files itself on the first upscale run")
+
+
+INSTALLERS = {
+    "relayvsr": install_relayvsr,
+    "vosr": install_vosr,
+    "kandinsky": install_kandinsky,
+    "ltx": install_ltx,
+}
+
+
+# -- status ---------------------------------------------------------------------
+
+
+def engine_ready(engine: str) -> bool:
+    vp = venv_python(engine)
+    if not vp.exists():
+        return False
+    if engine == "relayvsr":
+        app = APPS / "relayvsr"
+        return (app / "refvsr_inference").exists() and (app / "weights" / "wan.safetensors").exists() and (app / "weights" / "flash.safetensors").exists()
+    if engine == "vosr":
+        app = APPS / "vosr"
+        return (app / "inference_vosr_onestep.py").exists() and (app / "preset" / "ckpts" / "VOSR2" / "checkpoints" / "ema_model.safetensors").exists()
+    if engine == "kandinsky":
+        return (APPS / "kandinsky" / "hf").exists()
+    if engine == "ltx":
+        return (APPS / "wangp" / "wgp.py").exists()
+    return False
+
+
+def print_status() -> None:
+    for eng in ENGINES:
+        vp = venv_python(eng)
+        state = "ready" if engine_ready(eng) else ("venv only" if vp.exists() else "not installed")
+        size = ""
+        vd = venv_dir(eng)
+        if vd.exists():
+            size = f" ({sum(f.stat().st_size for f in vd.rglob('*') if f.is_file()) / 2**30:.1f} GB venv)"
+        log(f"{eng:10s} {state}{size}")
+    if (APPS / "wangp").exists():
+        log("note: LTX-2.5 model files are downloaded by WanGP on first use")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Set up the heavy video-SR engines under engines/")
+    ap.add_argument("engines", nargs="*", choices=list(ENGINES), help="engines to set up (default: all)")
+    ap.add_argument("--skip-weights", action="store_true", help="install venv + code only, skip multi-GB weights")
+    ap.add_argument("--status", action="store_true", help="print installation status and exit")
+    args = ap.parse_args()
+    if args.status:
+        print_status()
+        return 0
+    selected = args.engines or list(ENGINES)
+    t0 = time.time()
+    for eng in selected:
+        log(f"==== {eng} ====")
+        INSTALLERS[eng](with_weights=not args.skip_weights)
+        log(f"==== {eng} done ({time.time() - t0:.0f}s total) ====")
+    print_status()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -427,6 +427,9 @@ class UpscaleStage:
         self._clip_runners: dict[tuple[str, int, int, int], object] = {}
         # Sliding-window clip restorers (VRT/RVRT/BasicVSR++) loaded once per stage.
         self._video_restore_models: dict[str, object] = {}
+        # External engines (RelayVSR / VOSR / Kandinsky): one long-lived child process per
+        # (model, input size) — the model loads once per job, not once per scene segment.
+        self._engine_runners: dict[tuple, object] = {}
         self.frames_processed = 0
 
     def _run_seedvr_clip(
@@ -537,6 +540,74 @@ class UpscaleStage:
 
         yield from iter_windowed_inference(frames, _run, window=window, overlap=overlap)
 
+    @staticmethod
+    def _default_scale(info) -> int:
+        """Native scale of a registry SR model (engine / clip / frame)."""
+        from .engine_runner import ENGINE_SPECS
+
+        if info.kind in ("engine", "engine_file"):
+            return ENGINE_SPECS[info.name].scale
+        if info.kind == "clip":
+            return UpscaleStage.CLIP_DEFAULT_SCALE
+        return spec_for(info.name).scale
+
+    def _run_engine_pass(
+        self, model_name: str, frames: Iterator[np.ndarray], cur_w: int, cur_h: int, target_scale: int, ctl,
+    ) -> Iterator[np.ndarray]:
+        """Run an external-engine SR model (engines/ venvs) over one pass.
+
+        Streaming engines keep one child process per (model, input size) across
+        scene segments; file-based engines (LTX-2.5) upscale the segment as a video.
+        The engine always runs at its native scale; a different requested target is
+        reached with one LANCZOS resize, like the frame models do.
+        """
+        import cv2
+
+        from .engine_runner import ENGINE_SPECS, EngineFileRunner, EngineStreamRunner
+
+        spec = ENGINE_SPECS[model_name]
+        native = spec.scale
+        out_w, out_h = cur_w * target_scale, cur_h * target_scale
+        need_resize = target_scale != native
+
+        if spec.kind == "file":
+            buf: list[np.ndarray] = []
+            for f in frames:
+                check_control(ctl)
+                buf.append(f)
+            if not buf:
+                return
+            from ...config import workspaces_dir
+            import uuid
+
+            runner = EngineFileRunner(model_name, scale=native)
+            work = workspaces_dir() / "engine_ltx" / uuid.uuid4().hex[:8]
+            try:
+                out = runner.run(iter(buf), cur_w, cur_h, work, expected=len(buf))
+            finally:
+                import shutil
+
+                shutil.rmtree(work, ignore_errors=True)
+            for f in out:
+                check_control(ctl)
+                if (f.shape[1], f.shape[0]) != (out_w, out_h):
+                    f = cv2.resize(f, (out_w, out_h), interpolation=cv2.INTER_LANCZOS4)
+                yield f
+            return
+
+        key = (model_name, cur_w, cur_h)
+        runner = self._engine_runners.get(key)
+        if runner is None:
+            log.info("Upscaling: %s @ %dx%d -> x%d (external engine '%s', venv engines/venv_%s)",
+                     model_name, cur_w, cur_h, native, spec.engine, spec.engine)
+            runner = EngineStreamRunner(model_name, cur_w, cur_h, native)
+            self._engine_runners[key] = runner
+        for f in runner.stream(frames, ctl=ctl):
+            check_control(ctl)
+            if need_resize:
+                f = cv2.resize(f, (out_w, out_h), interpolation=cv2.INTER_LANCZOS4)
+            yield f
+
     # -- stage interface ------------------------------------------------------
 
     def _get_configured_passes(self) -> list[SRPassConfig]:
@@ -564,7 +635,7 @@ class UpscaleStage:
         cur_w, cur_h = ctx.width, ctx.height
         for p in self._get_configured_passes():
             info = get_model(p.model, task="sr")
-            default_scale = self.CLIP_DEFAULT_SCALE if info.kind == "clip" else spec_for(info.name).scale
+            default_scale = self._default_scale(info)
             scale = p.scale or default_scale
             cur_w, cur_h = cur_w * scale, cur_h * scale
         return (cur_w, cur_h)
@@ -584,9 +655,12 @@ class UpscaleStage:
         from ...models.registry import get_model
 
         info = get_model(pass_cfg.model, task="sr")
-        default_scale = self.CLIP_DEFAULT_SCALE if info.kind == "clip" else spec_for(info.name).scale
+        default_scale = self._default_scale(info)
         target_scale = pass_cfg.scale or default_scale
 
+        if info.kind in ("engine", "engine_file"):
+            yield from self._run_engine_pass(pass_cfg.model, frames, cur_w, cur_h, target_scale, ctl)
+            return
         if info.kind == "clip":
             if pass_cfg.model == "seedvr_anime":
                 yield from self._run_seedvr_clip(frames, cur_w, cur_h, target_scale, ctl)
@@ -647,7 +721,7 @@ class UpscaleStage:
         try:
             for p_idx, p in enumerate(passes):
                 info = self._get_info_for(p.model)
-                default_scale = self.CLIP_DEFAULT_SCALE if info.kind == "clip" else spec_for(info.name).scale
+                default_scale = self._default_scale(info)
                 target_scale = p.scale or default_scale
 
                 log.info(
@@ -710,6 +784,13 @@ class UpscaleStage:
             except Exception:
                 pass
             del model
+        for key in list(self._engine_runners.keys()):
+            runner = self._engine_runners.pop(key, None)
+            if runner is not None:
+                try:  # noqa - cleanup must never fail a job
+                    runner.close()
+                except Exception:
+                    pass
         try:  # hand the freed blocks back so the next pass/model starts clean
             import torch
 

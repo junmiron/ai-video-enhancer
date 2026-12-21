@@ -205,6 +205,10 @@ the UI tooltips. Full audit with verification dates: [docs/licenses.md](licenses
 | NERVE x2 / x4 | Apache-2.0 (Phips/NERVE) | TRT + CUDA | Lightweight norm-free Conv-ReLU-Conv SR (0.7M / 1.8M params, ~7 MB weights); very fast, clean ONNX/TRT export. "OptiPulsar" in FFmpeg Forge. |
 | DAT x4 / DAT-2 x4 | Apache-2.0 (zhengchen1999/DAT) | CUDA fp32 (ONNX fp32) | Dual Aggregation Transformer (ICCV 2023) — strongest transformer detail; runs fp32 because the fp16 graph overflows to NaN. Input padded to multiples of 32. |
 | DAT-S x4 / DAT-light x4 | Apache-2.0 (zhengchen1999/DAT) | CUDA / TRT + CUDA | Smaller DAT variants: DAT-S (window 8×16, pad 16) and DAT-light (60 ch, 18 blocks, pixelshuffledirect) — fp16-safe. |
+| RelayVSR x4 ("RazorNext") | Apache-2.0 (kopperx/RelayVSR) | own venv `engines/venv_relayvsr` | Collaborative streaming 4x real-world video SR (Wan keyframes + Flash decoder). Install: `python engines/setup_engines.py relayvsr` (10.2 GB weights). |
+| VOSR 2.0 x2 ("VisionNext") | Apache-2.0 (cswry/VOSR) | own venv `engines/venv_vosr` | One-step DiT video SR x2 (Qwen-Image VAE + DINOv2 + tiled latent inference + wavelet colour fix). Install: `python engines/setup_engines.py vosr` (~7 GB). |
+| Kandinsky-6-SR x2 / x4 | MIT (Kandinsky Lab) | own venv `engines/venv_kandinsky` | KVAE + latent upscaler + 2-step DiT; clips of 121 frames with 8-frame cross-fade. Install: `python engines/setup_engines.py kandinsky` (~17.5 GB). |
+| LTX-2.5 x2 (WanGP) | WanGP / LTX-2 Community licences | own venv `engines/venv_ltx` | Generative upscale through WanGP video post-processing; models download on first use. Install: `python engines/setup_engines.py ltx`. |
 | SeedVR2-3B *(experimental)* | Apache-2.0 (ByteDance) | CUDA only | One-step diffusion video restoration transformer — runs temporal clips through a Video-VAE + NaDiT denoise with wavelet color-fix blending onto the input frames. Highest quality/detail but heavy (~14 GB weights across 4 files, ≥12 GiB free VRAM; slowest of the lineup). See [docs/seedvr2.md](seedvr2.md) for how it works and its status. |
 
 **Frame interpolation**

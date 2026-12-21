@@ -63,7 +63,11 @@ class ModelChooserDialog(QDialog):
         self.setWindowTitle("Choose models to download")
         self.setMinimumSize(760, 640)
 
-        self._models = list(models) if models is not None else list_models()
+        # engine-backed SR models (engines/ venvs) are installed by engines/setup_engines.py,
+        # not downloaded here, so they are not offered in this dialog
+        self._models = list(models) if models is not None else [
+            m for m in list_models() if m.kind not in ("engine", "engine_file")
+        ]
         self._by_name = {m.name: m for m in self._models}
         if cached is None:
             cached = {m.name for m in self._models if _is_cached(m)}

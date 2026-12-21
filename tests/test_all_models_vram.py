@@ -47,6 +47,8 @@ def test_all_models_downloaded(manifest, cache_dir):
     """Verify that every single model in manifest is downloaded and verified in cache."""
     missing = []
     for name, info in manifest.items():
+        if info.kind in ("engine", "engine_file"):
+            continue  # external engines live under engines/ (engines/setup_engines.py)
         model_dir = cache_dir / name / info.version
         if not model_dir.exists():
             missing.append(name)
