@@ -55,6 +55,15 @@ def main() -> int:
             p = ROOT / extra
             if p.exists():
                 zf.write(p, extra)
+        # engine installer + adapters (no venvs/weights: engines/setup_engines.py creates those)
+        for name in ("setup_engines.py", "README.md"):
+            p = ROOT / "engines" / name
+            if p.exists():
+                zf.write(p, f"engines/{name}")
+                total += 1
+        helpers = ROOT / "engines" / "helpers"
+        if helpers.exists():
+            total += _add_tree(zf, helpers, "engines/helpers")
     tmp.replace(OUT)
     size_mb = OUT.stat().st_size / 2**20
     print(f"app.zip: {total} files, {size_mb:.2f} MB -> {OUT}")

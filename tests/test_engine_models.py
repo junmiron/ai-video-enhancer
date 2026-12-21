@@ -30,6 +30,14 @@ def test_engine_models_registered_in_manifest():
     assert er.ENGINE_SPECS["ltx25_x2"].kind == "file"
 
 
+def test_engines_dir_env_override_and_shipped_helpers(tmp_path, monkeypatch):
+    assert er._helper("engine_stream.py").exists()  # adapters ship with the app
+    monkeypatch.setenv("AIVE_ENGINES_DIR", str(tmp_path / "eng"))
+    assert er.engines_dir() == tmp_path / "eng"
+    monkeypatch.delenv("AIVE_ENGINES_DIR")
+    assert er.engines_dir().name == "engines"
+
+
 def test_engine_not_installed_reports_setup_command(tmp_path, monkeypatch):
     monkeypatch.setenv("AIVE_ENGINES_DIR", str(tmp_path / "nope"))
     assert er.engine_installed("relayvsr_x4") is False

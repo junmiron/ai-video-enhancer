@@ -42,8 +42,11 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-ENGINES_DIR = Path(__file__).resolve().parent
-REPO_ROOT = ENGINES_DIR.parent
+# AIVE_ENGINES_DIR lets the launcher install engines into its data folder
+# (%LOCALAPPDATA%/ai-video-enhancer/engines) instead of the repo; the adapters
+# (helpers/) always run from the app's own engines/helpers folder.
+ENGINES_DIR = Path(os.environ.get("AIVE_ENGINES_DIR") or Path(__file__).resolve().parent)
+REPO_ROOT = Path(__file__).resolve().parent.parent
 PY_DIR = ENGINES_DIR / "python"
 UV_CACHE = ENGINES_DIR / "cache" / "uv"
 APPS = ENGINES_DIR / "apps"

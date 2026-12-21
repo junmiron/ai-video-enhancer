@@ -68,11 +68,22 @@ def engine_spec(name: str) -> EngineSpec:
 
 
 def engines_dir() -> Path:
-    """Folder holding the engine venvs / code (``AIVE_ENGINES_DIR`` overrides)."""
+    """Folder holding the engine venvs / code / weights.
+
+    ``AIVE_ENGINES_DIR`` overrides; in a repo checkout (``.git`` present) it is
+    ``<repo>/engines``; in the packaged launcher it is
+    ``%LOCALAPPDATA%/ai-video-enhancer/engines`` (independent of launcher updates).
+    """
     env = os.environ.get("AIVE_ENGINES_DIR")
     if env:
         return Path(env)
-    return Path(__file__).resolve().parents[3] / "engines"
+    repo = Path(__file__).resolve().parents[3]
+    if (repo / ".git").exists():
+        return repo / "engines"
+    from ...config import model_cache_dir
+
+    # packaged launcher: beside the model cache, under %LOCALAPPDATA% (not roaming)
+    return model_cache_dir().parent / "engines"
 
 
 def engine_python(engine: str) -> Path:
@@ -134,7 +145,9 @@ def _engine_env(engine: str) -> dict:
 
 
 def _helper(name: str) -> Path:
-    return engines_dir() / "helpers" / name
+    """Adapter script: shipped with the app (checkout and launcher both carry engines/helpers)."""
+    shipped = Path(__file__).resolve().parents[3] / "engines" / "helpers" / name
+    return shipped if shipped.exists() else engines_dir() / "helpers" / name
 
 
 class _End:

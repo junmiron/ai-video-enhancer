@@ -32,6 +32,16 @@ creates the venvs, installs the pinned wheels, downloads the engine code (pinned
 GitHub archives) and the weights from Hugging Face. Everything in this folder
 except this README, `setup_engines.py` and `helpers/` is gitignored.
 
+From the packaged launcher the app looks for engines in
+`%LOCALAPPDATA%/ai-video-enhancer/engines`; install them there from a checkout with
+
+```bash
+AIVE_ENGINES_DIR="$LOCALAPPDATA/ai-video-enhancer/engines" python engines/setup_engines.py
+```
+
+(`AIVE_ENGINES_DIR` overrides the location in both the app and the installer;
+the helper scripts always run from the app's own `engines/helpers/`.)
+
 ## How the app drives them
 
 * **Streaming engines** (RelayVSR, VOSR 2.0, Kandinsky-6-SR) — one long-lived
