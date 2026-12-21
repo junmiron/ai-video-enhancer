@@ -12,6 +12,7 @@ as child processes started by `aive/stages/upscale/engine_runner.py`.
 | `kandinsky_x2`, `kandinsky_x4` | Kandinsky-6-SR 2.0 (video) | `venv_kandinsky` (py3.12, torch 2.10 cu128, diffusers ≥0.42) | `apps/kandinsky/hf` (~17.5 GB) | MIT (weights: Kandinsky 6 licence) |
 | `kandinsky_imagesr_x2`, `kandinsky_imagesr_x4` | Kandinsky ImageSR 2.0 Flash (one-step per-frame image SR) | same `venv_kandinsky` (`kandinsky-image-sr` 1.2) | `apps/kandinsky/hf` (+4.3 GB) | MIT (FLUX.1-schnell VAE: Apache-2.0) |
 | `ltx25_x2` | LTX-2.5 upscale via WanGP | `venv_ltx` (py3.11, torch 2.10 cu130) | `apps/wangp` (models download on first use) | WanGP / LTX-2 Community licences |
+| `taomate_x2`, `taomate_x3`, `taomate_x4` | TaoMate-RefVSR (reference-guided two-step video SR on MiniMax-H3 Ref2VA; `comfyui` branch's `--low-vram` single-GPU runner) | `venv_taomate` (py3.12, torch 2.10 cu128 + torchaudio, transformers 4.57.6, diffusers 0.35.2, PyAV) | `apps/taomate/weights`: MiniMax-H3 `Ref2VA/*` at the README's pinned revision (**144.1 GB**) + adapter/upsampler/config (3.86 GB) | **MiniMax H3 Community License — academic research / demonstration only, no commercial use** |
 | audio modes `separate_sr_remix` / `separate_sr_multichannel` | Separator: Demucs 4.1 `htdemucs` (4 stems) **or** DeFormer 1.0 (`deformer_m.pt` default; `deformer_s`, `deformer_paper`, `deformer_paper_adv`) — 12 stems folded into the same 4 groups; + AudioSR 0.0.7 (`audiosr_basic`, `audiosr_speech`) | `venv_audio` (py3.11, torch 2.10 cu128 + torchaudio 2.10, numpy 1.23.5, transformers 4.30.2) | `apps/audio/hf` (2 × 6.2 GB AudioSR) + `apps/audio/deformer` (4 checkpoints, 2.0 GB; sha256-checked) + Demucs `htdemucs` on first run | MIT (AudioSR, Demucs); **DeFormer weights CC-BY-NC 4.0 (non-commercial)** |
 
 One venv per engine on purpose: RelayVSR pins `diffusers==0.37.1`, VOSR pins
@@ -60,7 +61,18 @@ the helper scripts always run from the app's own `engines/helpers/`.)
   lossless video, upscaled by `helpers/engine_ltx.py` through WanGP's headless
   API (`submit_media_postprocessing(..., spatial_upsampling="ltx25*2")`) and
   decoded back; WanGP downloads the LTX-2.5 model files on first use.
-* **Audio engine** (Demucs + AudioSR) — `helpers/engine_audio.py` runs once per job
+- **TaoMate-RefVSR** (file-based, like LTX) — the segment is written to a temporary
+  video and `python -m h3vsr.cli` restores it: `--low-vram --tp 1 --ulysses 1`
+  streams the Qwen text encoder and H3 transformer blocks from CPU (peak ~19 GiB
+  VRAM for a 121-frame 854×480 → 2560×1440 clip; ~50 GB host RAM), 2 Euler steps,
+  `--scale 2|3|4`, optional `--ref` photos (in `<Picture N>` prompt order) and
+  `--hd-reference` opening frame. It is a whole-clip model: every scene segment is
+  one clip (output at 24 fps, resampled to the segment's frame count), and each
+  segment reloads the 144 GB base from disk — turn scene splitting off or use short
+  clips to avoid repeated reloads. The prompt (required) and reference photos are
+  set in Settings → TaoMate-RefVSR. Weights: `python engines/setup_engines.py
+  taomate` (needs ~150 GB free).
+- **Audio engine** (Demucs + AudioSR) — `helpers/engine_audio.py` runs once per job
   on the video's audio track (or the external audio file set in Settings):
   Demucs `htdemucs` separates vocals/drums/bass/other, AudioSR super-resolves
   every stem channel to 48 kHz, then the stems are either summed back to stereo

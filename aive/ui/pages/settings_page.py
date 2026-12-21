@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QRadioButton,
     QScrollArea,
@@ -466,6 +467,59 @@ class SettingsPage(QWidget):
         gl.addLayout(arow3)
         lay.addWidget(g)
 
+        # -- TaoMate-RefVSR (reference-guided two-step restoration on MiniMax-H3) -----
+        g, gl = _group("TaoMate-RefVSR (reference-guided 2K restoration)")
+        trow = QHBoxLayout()
+        trow.addWidget(QLabel("Restoration prompt:"))
+        self.taomate_prompt_edit = QPlainTextEdit()
+        self.taomate_prompt_edit.setPlaceholderText(
+            "Describe the subject, materials and what each <Picture 1>, <Picture 2>… reference should guide "
+            "(required for the taomate_x2/x3/x4 upscalers)"
+        )
+        self.taomate_prompt_edit.setMaximumHeight(90)
+        trow.addWidget(self.taomate_prompt_edit, 1)
+        gl.addLayout(trow)
+
+        trow2 = QHBoxLayout()
+        trow2.addWidget(QLabel("Reference images (; separated):"))
+        self.taomate_refs_edit = QLineEdit()
+        self.taomate_refs_edit.setPlaceholderText("ref_front.png;ref_side.png — in <Picture N> prompt order (optional)")
+        trow2.addWidget(self.taomate_refs_edit, 1)
+        self.taomate_refs_btn = QPushButton("Browse…")
+        trow2.addWidget(self.taomate_refs_btn)
+        gl.addLayout(trow2)
+
+        trow3 = QHBoxLayout()
+        trow3.addWidget(QLabel("HD opening frame (optional):"))
+        self.taomate_hd_edit = QLineEdit()
+        self.taomate_hd_edit.setPlaceholderText("High-resolution frame matching the first video frame (read-only prefix)")
+        trow3.addWidget(self.taomate_hd_edit, 1)
+        self.taomate_hd_btn = QPushButton("Browse…")
+        trow3.addWidget(self.taomate_hd_btn)
+        gl.addLayout(trow3)
+
+        trow4 = QHBoxLayout()
+        trow4.addWidget(QLabel("Euler steps:"))
+        self.taomate_steps_combo = QComboBox()
+        self.taomate_steps_combo.addItem("2 (default)", 2)
+        self.taomate_steps_combo.addItem("1 (fastest)", 1)
+        trow4.addWidget(self.taomate_steps_combo)
+        trow4.addWidget(QLabel("Sigma:"))
+        self.taomate_sigma_spin = QDoubleSpinBox()
+        self.taomate_sigma_spin.setRange(0.05, 1.0)
+        self.taomate_sigma_spin.setSingleStep(0.05)
+        self.taomate_sigma_spin.setDecimals(2)
+        self.taomate_sigma_spin.setValue(0.5)
+        trow4.addWidget(self.taomate_sigma_spin)
+        trow4.addWidget(QLabel("Seed:"))
+        self.taomate_seed_spin = QSpinBox()
+        self.taomate_seed_spin.setRange(0, 2_000_000_000)
+        self.taomate_seed_spin.setValue(42)
+        trow4.addWidget(self.taomate_seed_spin)
+        trow4.addStretch(1)
+        gl.addLayout(trow4)
+        lay.addWidget(g)
+
         # -- Advanced ---------------------------------------------------------------
         g, gl = _group("Advanced")
         self.scene_cb = QCheckBox("Scene-cut detection (never interpolate across cuts)")
@@ -567,7 +621,8 @@ class SettingsPage(QWidget):
             self.audio_sr_model_combo, self.audio_sr_steps_combo, self.audio_separator_combo,
         ):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
-        for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin):
+        for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin,
+                  self.taomate_sigma_spin, self.taomate_seed_spin):
             w.valueChanged.connect(self._on_change)
         for w in (
             self.sr_cb, self.sr_pass2_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
@@ -587,6 +642,12 @@ class SettingsPage(QWidget):
         self.models_btn.clicked.connect(self.models_requested.emit)
         self.audio_source_edit.textChanged.connect(lambda _t: self._on_change())
         self.audio_browse_btn.clicked.connect(self._browse_audio_source)
+        self.taomate_prompt_edit.textChanged.connect(self._on_change)
+        self.taomate_refs_edit.textChanged.connect(lambda _t: self._on_change())
+        self.taomate_hd_edit.textChanged.connect(lambda _t: self._on_change())
+        self.taomate_steps_combo.currentIndexChanged.connect(lambda _i: self._on_change())
+        self.taomate_refs_btn.clicked.connect(self._browse_taomate_refs)
+        self.taomate_hd_btn.clicked.connect(self._browse_taomate_hd)
 
     # -- model combos ---------------------------------------------------------
 
@@ -687,6 +748,22 @@ class SettingsPage(QWidget):
         )
         if path:
             self.audio_source_edit.setText(path)
+
+    def _browse_taomate_refs(self) -> None:
+        """Pick one or more reference photos for TaoMate-RefVSR (in <Picture N> order)."""
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Reference images", "", "Images (*.png *.jpg *.jpeg *.webp *.bmp);;All files (*)",
+        )
+        if paths:
+            self.taomate_refs_edit.setText(";".join(paths))
+
+    def _browse_taomate_hd(self) -> None:
+        """Pick the high-resolution opening frame for TaoMate-RefVSR."""
+        path, _ = QFileDialog.getOpenFileName(
+            self, "HD opening frame", "", "Images (*.png *.jpg *.jpeg *.webp *.bmp);;All files (*)",
+        )
+        if path:
+            self.taomate_hd_edit.setText(path)
 
     def current_preset_key(self) -> str:
         return PRESET_ORDER[self.preset_combo.currentIndex()]
@@ -801,6 +878,12 @@ class SettingsPage(QWidget):
             self._set_combo_by_data(self.audio_sr_steps_combo, int(getattr(s, "audio_sr_steps", 50) or 50))
             self._set_combo_by_data(self.audio_separator_combo, getattr(s, "audio_separator", "demucs"))
             self.audio_source_edit.setText(str(getattr(s, "audio_source", "") or ""))
+            self.taomate_prompt_edit.setPlainText(str(getattr(s, "taomate_prompt", "") or ""))
+            self.taomate_refs_edit.setText(";".join(str(p) for p in (getattr(s, "taomate_refs", None) or [])))
+            self.taomate_hd_edit.setText(str(getattr(s, "taomate_hd_ref", "") or ""))
+            self._set_combo_by_data(self.taomate_steps_combo, int(getattr(s, "taomate_steps", 2) or 2))
+            self.taomate_sigma_spin.setValue(float(getattr(s, "taomate_sigma", 0.5) or 0.5))
+            self.taomate_seed_spin.setValue(int(getattr(s, "taomate_seed", 42) or 42))
             self.scene_cb.setChecked(bool(s.scene_split))
             self.keep_cb.setChecked(bool(s.keep_workspace))
             self._set_combo_by_data(self.order_combo, getattr(s, "stage_order", "fi_first"))
@@ -835,6 +918,12 @@ class SettingsPage(QWidget):
             "audio_sr_model": self.audio_sr_model_combo.currentData() or "basic",
             "audio_sr_steps": int(self.audio_sr_steps_combo.currentData() or 50),
             "audio_separator": self.audio_separator_combo.currentData() or "demucs",
+            "taomate_prompt": self.taomate_prompt_edit.toPlainText().strip(),
+            "taomate_refs": [p.strip() for p in self.taomate_refs_edit.text().split(";") if p.strip()],
+            "taomate_hd_ref": (self.taomate_hd_edit.text().strip() or None),
+            "taomate_steps": int(self.taomate_steps_combo.currentData() or 2),
+            "taomate_sigma": float(self.taomate_sigma_spin.value()),
+            "taomate_seed": int(self.taomate_seed_spin.value()),
             "audio_source": (self.audio_source_edit.text().strip() or None),
             "scene_split": bool(self.scene_cb.isChecked()),
             "keep_workspace": bool(self.keep_cb.isChecked()),

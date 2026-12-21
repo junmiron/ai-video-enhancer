@@ -42,7 +42,9 @@ output on top.
 - **Heavy diffusion video-SR engines** (own venvs under `engines/`, set up with
   `python engines/setup_engines.py`): **RelayVSR x4** ("RazorNext"), **VOSR 2.0
   x2** ("VisionNext"), **Kandinsky-6-SR x2/x4**, **Kandinsky ImageSR 2.0 Flash
-  x2/x4** (one-step per-frame) and **LTX-2.5 x2** through WanGP —
+  x2/x4** (one-step per-frame), **LTX-2.5 x2** through WanGP and **TaoMate-RefVSR
+  x2/x3/x4** (reference-guided two-step restoration on MiniMax-H3, prompt +
+  reference photos) —
   each runs as a child process in its own Python/torch/diffusers generation and
   streams frames to the app, so the model loads once per job.
 - **Temporal video-restoration SR** (clip models, CUDA): VRT x4, RVRT x4,

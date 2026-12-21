@@ -63,6 +63,13 @@ class Settings:
     sr_model: str = "shufflecugan_x2"  # registry name (task=sr)
     sr_scale: int | None = None  # target output scale; None -> model's native scale
     sr_passes: list = field(default_factory=list)  # list of {"model": str, "scale": int} for staged multi-pass SR
+    # TaoMate-RefVSR (reference-guided two-step restoration on MiniMax-H3)
+    taomate_prompt: str = ""
+    taomate_refs: list = field(default_factory=list)  # reference photo paths, in <Picture N> order
+    taomate_hd_ref: str | None = None  # matching high-resolution opening frame
+    taomate_steps: int = 2  # 1 | 2 Euler steps
+    taomate_sigma: float = 0.5
+    taomate_seed: int = 42
 
     # Artifact QA / restore (M4) — design.md §4.4 user controls
     qa_enabled: bool = True

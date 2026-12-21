@@ -58,6 +58,9 @@ ENGINE_SPECS: dict[str, EngineSpec] = {
     "kandinsky_imagesr_x2": EngineSpec("kandinsky_imagesr_x2", "kandinsky_imagesr", 2, "stream"),
     "kandinsky_imagesr_x4": EngineSpec("kandinsky_imagesr_x4", "kandinsky_imagesr", 4, "stream"),
     "ltx25_x2": EngineSpec("ltx25_x2", "ltx", 2, "file"),
+    "taomate_x2": EngineSpec("taomate_x2", "taomate", 2, "file"),
+    "taomate_x3": EngineSpec("taomate_x3", "taomate", 3, "file"),
+    "taomate_x4": EngineSpec("taomate_x4", "taomate", 4, "file"),
 }
 
 ENGINE_NAMES = tuple(ENGINE_SPECS)
@@ -70,6 +73,7 @@ ENGINE_VENV: dict[str, str] = {
     "kandinsky_imagesr": "kandinsky",
     "ltx": "ltx",
     "audio": "audio",
+    "taomate": "taomate",
 }
 
 
@@ -117,6 +121,7 @@ def engine_app_dir(engine: str) -> Path:
         "kandinsky_imagesr": apps / "kandinsky",
         "ltx": apps / "wangp",
         "audio": apps / "audio",
+        "taomate": apps / "taomate",
     }[engine]
 
 
@@ -151,6 +156,18 @@ def engine_installed(name: str) -> bool:
         )
     if eng == "ltx":
         return (app / "wgp.py").exists()
+    if eng == "taomate":
+        w = app / "weights"
+        sp = engine_python(eng).parent.parent / "Lib" / "site-packages"
+        return (
+            (sp / "h3vsr").exists()
+            and (w / "MiniMax-H3" / "Ref2VA" / "transformer" / "config.json").exists()
+            and (w / "MiniMax-H3" / "Ref2VA" / "text_encoder" / "config.json").exists()
+            and (w / "MiniMax-H3" / "Ref2VA" / "video_vae" / "config.json").exists()
+            and (w / "TaoMate-RefVSR" / "adapter.safetensors").exists()
+            and (w / "TaoMate-RefVSR" / "upsampler.safetensors").exists()
+            and (w / "TaoMate-RefVSR" / "config.json").exists()
+        )
     return False
 
 
@@ -368,9 +385,24 @@ class EngineStreamRunner:
 
 
 class EngineFileRunner:
-    """LTX-2.5 (WanGP) upscales a whole segment as a video file."""
+    """Whole-segment, file-based engines: LTX-2.5 (WanGP) and TaoMate-RefVSR (H3 Ref2VA).
 
-    def __init__(self, model_name: str, scale: int | None = None, prompt: str = ""):
+    The segment is written to a temporary lossless video, the engine restores the
+    clip and the frames are decoded back (resampled to the expected frame count when
+    the engine's own frame rate differs, e.g. LTX and TaoMate generate at 24/25 fps).
+    """
+
+    def __init__(
+        self,
+        model_name: str,
+        scale: int | None = None,
+        prompt: str = "",
+        refs: tuple[str, ...] = (),
+        hd_ref: str | None = None,
+        steps: int = 2,
+        sigma: float = 0.5,
+        seed: int = 42,
+    ):
         spec = engine_spec(model_name)
         if spec.kind != "file":
             raise ValueError(f"{model_name} is not a file-based engine")
@@ -379,7 +411,54 @@ class EngineFileRunner:
         self.model_name = model_name
         self.engine = spec.engine
         self.scale = int(scale or spec.scale)
-        self.prompt = prompt
+        self.prompt = prompt or ""
+        self.refs = tuple(str(r) for r in (refs or ()) if str(r).strip())
+        self.hd_ref = str(hd_ref) if hd_ref else None
+        self.steps = int(steps or 2)
+        self.sigma = float(sigma) if sigma else 0.5
+        self.seed = int(seed)
+
+    def _build_command(self, src: Path, out: Path, work: Path) -> list[str]:
+        python = str(engine_python(self.engine))
+        if self.engine == "taomate":
+            if not self.prompt.strip():
+                raise RuntimeError(
+                    "TaoMate-RefVSR needs a restoration prompt: describe the subject, materials and what "
+                    "each <Picture N> reference should guide (Settings -> TaoMate-RefVSR)."
+                )
+            for ref in (*self.refs, *([self.hd_ref] if self.hd_ref else [])):
+                if not Path(ref).is_file():
+                    raise RuntimeError(f"TaoMate-RefVSR reference image not found: {ref}")
+            prompt_file = work / "prompt.txt"
+            prompt_file.write_text(self.prompt.strip(), encoding="utf-8")
+            weights = engine_app_dir("taomate") / "weights"
+            cmd = [
+                python, "-u", "-m", "h3vsr.cli",
+                "--input", str(src), "--output", str(out),
+                "--model-root", str(weights / "MiniMax-H3"),
+                "--weights", str(weights / "TaoMate-RefVSR"),
+                "--prompt-file", str(prompt_file),
+                "--scale", str(self.scale),
+                "--steps", str(self.steps), "--sigma", str(self.sigma), "--seed", str(self.seed),
+                # single 32 GB GPU: stream the Qwen text encoder and H3 blocks from CPU
+                "--low-vram", "--tp", "1", "--ulysses", "1",
+                "--work-dir", str(work),
+            ]
+            for ref in self.refs:
+                cmd += ["--ref", ref]
+            if self.hd_ref:
+                cmd += ["--hd-reference", self.hd_ref]
+            return cmd
+        cmd = [
+            python, "-u", str(_helper("engine_ltx.py")),
+            "--wangp", str(engine_app_dir(self.engine)),
+            "--in", str(src), "--out", str(out),
+            "--method", "ltx25", "--scale", str(self.scale),
+            "--profile", "4", "--attention", "sdpa", "--seed", "-1",
+        ]
+        if self.prompt:
+            cmd += ["--prompt", self.prompt]
+        return cmd
 
     def run(
         self,
@@ -390,33 +469,24 @@ class EngineFileRunner:
         expected: int | None = None,
         ctl=None,
     ) -> list[np.ndarray]:
-        """Write the segment to a temp video, upscale it, return the frames."""
+        """Write the segment to a temp video, restore it with the engine, return the frames."""
         work = Path(work_dir)
         work.mkdir(parents=True, exist_ok=True)
-        src = work / "ltx_in.mkv"
-        out = work / "ltx_out.mp4"
+        src = work / "input.mkv"
+        out = work / "output.mp4"
         out.unlink(missing_ok=True)
         # temp input video at 25 fps: the engine works on a video file, not a pipe
         encode_lossless(frames, src, width, height, "25")
-        python = engine_python(self.engine)
-        helper = _helper("engine_ltx.py")
-        cmd = [
-            str(python), "-u", str(helper),
-            "--wangp", str(engine_app_dir(self.engine)),
-            "--in", str(src),
-            "--out", str(out),
-            "--method", "ltx25",
-            "--scale", str(self.scale),
-            "--profile", "4",
-            "--attention", "sdpa",
-            "--seed", "-1",
-        ]
-        if self.prompt:
-            cmd += ["--prompt", self.prompt]
-        log.info("Starting %s engine (WanGP LTX-2.5 x%d) on %dx%d", self.model_name, self.scale, width, height)
-        proc = popen_hidden(cmd, cwd=str(engine_app_dir(self.engine)), env=_engine_env(self.engine),
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        cmd = self._build_command(src, out, work)
+        label = "TaoMate-RefVSR" if self.engine == "taomate" else "WanGP LTX-2.5"
+        log.info("Starting %s engine (%s x%d) on %dx%d", self.model_name, label, self.scale, width, height)
+        env = _engine_env(self.engine)
+        env.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
+        proc = popen_hidden(cmd, cwd=str(engine_app_dir(self.engine)), env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            encoding="utf-8", errors="replace")
         errors: list[str] = []
+        stages = ("Full clip:", "Preparing", "Encoding", "Upscaling", "Loading", "Decoding", "Saved")
         try:
             assert proc.stdout is not None
             for line in iter(proc.stdout.readline, ""):
@@ -428,6 +498,8 @@ class EngineFileRunner:
                 elif line.startswith("ERROR "):
                     errors.append(line[6:])
                     log.error("[%s] %s", self.engine, line)
+                elif self.engine == "taomate" and line.startswith(stages):
+                    log.info("[%s] %s", self.engine, line)
                 else:
                     log.debug("[%s] %s", self.engine, line)
             rc = proc.wait(timeout=FRAME_TIMEOUT_S)
@@ -435,7 +507,8 @@ class EngineFileRunner:
             proc.kill()
             raise RuntimeError(f"{self.engine} engine timed out") from None
         if rc != 0 or not out.exists():
-            raise RuntimeError(f"{self.engine} engine failed (rc={rc}): {' | '.join(errors) or 'no output video'}")
+            tail = " | ".join(errors) or "no output video"
+            raise RuntimeError(f"{self.engine} engine failed (rc={rc}): {tail}")
 
         frames_out = list(decode_frames(out))
         if not frames_out:
@@ -450,7 +523,7 @@ class EngineFileRunner:
         m = len(frames_out)
         if m == n:
             return frames_out
-        # LTX generates at its own frame rate: resample to the expected frame count
+        # the engines generate at their own frame rate: resample to the expected count
         idx = [min(m - 1, round(i * (m - 1) / max(1, n - 1))) for i in range(n)]
         log.info("%s engine returned %d frames; resampled to %d", self.engine, m, n)
         return [frames_out[i] for i in idx]

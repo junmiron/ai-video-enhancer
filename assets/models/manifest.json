@@ -1041,6 +1041,54 @@
       "recommended_for": "DeFormer + adversarial fine-tuning (paper): 12-stem music separation (alternative to Demucs)",
       "notes": "DeFormer (facebook/DeFormer): latent-based music source separation into 12 instrument stems (drums, bass, vocals, piano, ac_guitar, e_guitar, wind, pitched_perc, keys, sitar, sfx, strings), 155.8M params, 4 s windows at 44.1 kHz. An alternative to Demucs for the separate_sr_* audio modes (stems folded into vocals / drums / bass / other; all 12 kept under stems/deformer/). Runs in engines/venv_audio: install with 'python engines/setup_engines.py audio'.",
       "size_bytes": 623319872
+    },
+    {
+      "name": "taomate_x2",
+      "task": "sr",
+      "kind": "engine_file",
+      "version": "TaoMate-RefVSR x2 (MiniMax-H3 Ref2VA, engines/venv_taomate)",
+      "min_vram_gb": 20,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "MiniMax H3 Community License — academic research and demonstration only, no commercial use",
+      "recommended_for": "TaoMate-RefVSR: reference-guided two-step generative video SR to 2K (x2) on MiniMax-H3 Ref2VA — restores fine lettering/textures from reference photos",
+      "notes": "TaoMate-RefVSR (TaoLiveAIGC, built on MiniMax-H3 Ref2VA): a learned 3D latent upsampler plus a RAW generator LoRA adapter, 2 Euler steps, guided by a prompt and up to 4 reference photos (+ optional HD opening frame). Whole-clip model (each scene segment is processed as one clip, output at 24 fps resampled to the segment). Runs in engines/venv_taomate with --low-vram CPU offload: install with 'python engines/setup_engines.py taomate' (~144 GB MiniMax-H3 Ref2VA + 3.86 GB adapter/upsampler). Set the prompt and reference images in Settings -> TaoMate-RefVSR.",
+      "size_bytes": 148000000000
+    },
+    {
+      "name": "taomate_x3",
+      "task": "sr",
+      "kind": "engine_file",
+      "version": "TaoMate-RefVSR x3 (MiniMax-H3 Ref2VA, engines/venv_taomate)",
+      "min_vram_gb": 20,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "MiniMax H3 Community License — academic research and demonstration only, no commercial use",
+      "recommended_for": "TaoMate-RefVSR: reference-guided two-step generative video SR to 2K (x3) on MiniMax-H3 Ref2VA — restores fine lettering/textures from reference photos",
+      "notes": "TaoMate-RefVSR (TaoLiveAIGC, built on MiniMax-H3 Ref2VA): a learned 3D latent upsampler plus a RAW generator LoRA adapter, 2 Euler steps, guided by a prompt and up to 4 reference photos (+ optional HD opening frame). Whole-clip model (each scene segment is processed as one clip, output at 24 fps resampled to the segment). Runs in engines/venv_taomate with --low-vram CPU offload: install with 'python engines/setup_engines.py taomate' (~144 GB MiniMax-H3 Ref2VA + 3.86 GB adapter/upsampler). Set the prompt and reference images in Settings -> TaoMate-RefVSR.",
+      "size_bytes": 148000000000
+    },
+    {
+      "name": "taomate_x4",
+      "task": "sr",
+      "kind": "engine_file",
+      "version": "TaoMate-RefVSR x4 (MiniMax-H3 Ref2VA, engines/venv_taomate)",
+      "min_vram_gb": 20,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "MiniMax H3 Community License — academic research and demonstration only, no commercial use",
+      "recommended_for": "TaoMate-RefVSR: reference-guided two-step generative video SR to 2K (x4) on MiniMax-H3 Ref2VA — restores fine lettering/textures from reference photos",
+      "notes": "TaoMate-RefVSR (TaoLiveAIGC, built on MiniMax-H3 Ref2VA): a learned 3D latent upsampler plus a RAW generator LoRA adapter, 2 Euler steps, guided by a prompt and up to 4 reference photos (+ optional HD opening frame). Whole-clip model (each scene segment is processed as one clip, output at 24 fps resampled to the segment). Runs in engines/venv_taomate with --low-vram CPU offload: install with 'python engines/setup_engines.py taomate' (~144 GB MiniMax-H3 Ref2VA + 3.86 GB adapter/upsampler). Set the prompt and reference images in Settings -> TaoMate-RefVSR.",
+      "size_bytes": 148000000000
     }
   ]
 }

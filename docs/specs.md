@@ -68,6 +68,7 @@ code folder and weights (all gitignored), and the app runs it as a child process
 | `kandinsky_x2`, `kandinsky_x4` | Kandinsky-6-SR 2.0 (Kandinsky Lab, MIT) | `engines/venv_kandinsky` (py3.12, torch 2.10 cu128, diffusers >= 0.42) | x2 / x4 | ~17.5 GB (diffusers bundle) |
 | `kandinsky_imagesr_x2`, `kandinsky_imagesr_x4` | Kandinsky ImageSR 2.0 Flash (Kandinsky Lab, MIT) — one-step prompt-free image SR, applied per frame | same `engines/venv_kandinsky` (`kandinsky-image-sr` 1.2) | x2 / x4 | 4.26 GB (2B transformer + FLUX VAE) |
 | `ltx25_x2` | LTX-2.5 upscale via WanGP (WanGP / LTX-2 Community licences) | `engines/venv_ltx` (py3.11, torch 2.10 cu130, torchaudio) | x2 | downloaded by WanGP on first use |
+| `taomate_x2`, `taomate_x3`, `taomate_x4` | TaoMate-RefVSR (TaoLiveAIGC; MiniMax H3 Community License — research/demo only) — reference-guided two-step video SR on MiniMax-H3 Ref2VA, `comfyui` branch `--low-vram` runner | `engines/venv_taomate` (py3.12, torch 2.10 cu128, torchaudio, transformers 4.57.6, diffusers 0.35.2, av) | x2 / x3 / x4 | 144.1 GB MiniMax-H3 `Ref2VA/*` (pinned revision) + 3.86 GB adapter/upsampler |
 
 - **Streaming engines** (RelayVSR, VOSR 2.0, Kandinsky-6-SR): one long-lived child
   process per pass speaks the framed RGB24 protocol of
@@ -77,10 +78,18 @@ code folder and weights (all gitignored), and the app runs it as a child process
   imports, else an exact PyTorch SDPA fallback for its Wan spatial attention and
   Flash local attention. VOSR runs fp32 with tiled latent inference (tile 512).
   Kandinsky runs clips of 121 frames (1 + 8k alignment) with an 8-frame cross-fade.
-- **File-based engine** (LTX-2.5): a segment is written to a temporary lossless
-  video, upscaled through WanGP's headless API
-  (`submit_media_postprocessing(..., spatial_upsampling="ltx25*2")`) and decoded
-  back; the frame count is resampled to the segment's expected count.
+- **File-based engines**: a segment is written to a temporary lossless video, the
+  engine restores the clip and the frames are decoded back, resampled to the
+  segment's expected count.
+  - *LTX-2.5*: WanGP's headless API (`submit_media_postprocessing(...,
+    spatial_upsampling="ltx25*2")`).
+  - *TaoMate-RefVSR*: `python -m h3vsr.cli --low-vram --tp 1 --ulysses 1 --scale
+    2|3|4 --steps 1|2 --sigma --seed --prompt-file [--ref ...] [--hd-reference]`
+    (`EngineFileRunner`), single-process (no torch.distributed), CPU-offloaded
+    blocks. Settings `taomate_prompt` (required), `taomate_refs` (list, `<Picture N>`
+    order), `taomate_hd_ref`, `taomate_steps`, `taomate_sigma`, `taomate_seed` flow
+    Settings → PipelineConfig → UpscaleConfig → EngineFileRunner; they are part of
+    the content fingerprint. Output is 24 fps and is resampled to the segment.
 - **Engine models are not downloaded by the model chooser**; `download_model`
   raises with the exact `setup_engines.py <engine>` command when an engine is
   missing, and the model chooser dialog hides them.

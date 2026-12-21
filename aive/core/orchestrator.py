@@ -71,6 +71,13 @@ class PipelineConfig:
     sr_model: str = "shufflecugan_x2"  # registry name (task=sr)
     sr_scale: int | None = None  # target output scale; None -> model's native scale
     sr_passes: list = field(default_factory=list)  # list of {"model": str, "scale": int} for staged multi-pass SR
+    # TaoMate-RefVSR (reference-guided two-step restoration on MiniMax-H3)
+    taomate_prompt: str = ""
+    taomate_refs: tuple[str, ...] = ()
+    taomate_hd_ref: str | None = None
+    taomate_steps: int = 2
+    taomate_sigma: float = 0.5
+    taomate_seed: int = 42
 
     # Artifact QA / restore (M4) — design.md §4.4 user controls
     qa_enabled: bool = True
@@ -147,6 +154,12 @@ class PipelineConfig:
             fi_target_fps=s.fi_target_fps,
             fi_multiplier=s.fi_multiplier,
             fi_dedup_threshold=s.fi_dedup_threshold,
+            taomate_prompt=getattr(s, "taomate_prompt", "") or "",
+            taomate_refs=tuple(getattr(s, "taomate_refs", None) or ()),
+            taomate_hd_ref=getattr(s, "taomate_hd_ref", None) or None,
+            taomate_steps=int(getattr(s, "taomate_steps", 2) or 2),
+            taomate_sigma=float(getattr(s, "taomate_sigma", 0.5) or 0.5),
+            taomate_seed=int(getattr(s, "taomate_seed", 42) or 42),
             sr_enabled=s.sr_enabled,
             sr_model=s.sr_model,
             sr_scale=s.sr_scale,
@@ -223,6 +236,12 @@ class PipelineConfig:
             scale=self.sr_scale,
             passes=passes,
             backend=self.inference_backend,
+            taomate_prompt=self.taomate_prompt,
+            taomate_refs=list(self.taomate_refs or ()),
+            taomate_hd_ref=self.taomate_hd_ref,
+            taomate_steps=self.taomate_steps,
+            taomate_sigma=self.taomate_sigma,
+            taomate_seed=self.taomate_seed,
         )
 
     def qa_config(self):
