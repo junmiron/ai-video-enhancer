@@ -167,7 +167,7 @@ def build_engine(
     If FP16 is requested but the build fails (unsupported op, etc.), retries
     once with default precision so a usable engine always results.
 
-    ``workspace_bytes=None`` adapts to current free VRAM: up to 4 GiB, but no
+    ``workspace_bytes=None`` adapts to current free VRAM: up to 8 GiB, but no
     more than half of what is actually free — a fixed 4 GiB pool makes the
     build OOM when other processes (e.g. an LLM server) hold most of the GPU.
 
@@ -182,7 +182,9 @@ def build_engine(
 
     free = free_vram_bytes()
     if workspace_bytes is None:
-        workspace_bytes = int(min(4 << 30, max(512 << 20, (free // 2) if free else 4 << 30)))
+        # 8 GiB cap, half of free VRAM: heavy transformer graphs (HAT) need > 4 GiB for
+        # their best tactic and fail the whole build with a 4 GiB pool even on a 32 GB card.
+        workspace_bytes = int(min(8 << 30, max(512 << 20, (free // 2) if free else 8 << 30)))
 
     def _build_once(prec: str) -> tuple[bytes, float]:
         config = builder.create_builder_config()

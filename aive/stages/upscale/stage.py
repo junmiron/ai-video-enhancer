@@ -44,6 +44,10 @@ from .tiling import (
 
 log = logging.getLogger(__name__)
 
+# Bump when TensorRT builder settings change: engines are cached by input hash, not
+# builder code, so a bump is what forces a rebuild of stale engines.
+_ENGINE_REV = 2
+
 # Video-restoration clip models: (window frames, overlap frames) for sliding-window
 # inference.  VRT's REDS checkpoint is trained on 6-frame clips; RVRT and BasicVSR++
 # are recurrent and accept any length, so their window only bounds memory.
@@ -184,7 +188,9 @@ class SRRunner:
 
         cache_dir = engine_cache_dir() / "sr"
         onnx_path = cache_dir / f"{self.spec.name}_{key}.onnx"
-        engine_path = cache_dir / f"{self.spec.name}_{key}_fp16.engine"
+        # Versioned: bump _ENGINE_REV when builder settings change so stale engines
+        # (keyed by input hash, not builder code) are rebuilt.
+        engine_path = cache_dir / f"{self.spec.name}_{key}_fp16_r{_ENGINE_REV}.engine"
 
         if not engine_path.exists():
             # Engine builds need VRAM headroom beyond inference (largest
