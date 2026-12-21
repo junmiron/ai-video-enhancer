@@ -199,3 +199,60 @@ def test_engine_pass_resizes_to_requested_target(tmp_path, monkeypatch):
     out = list(stage.process(iter([np.zeros((h, w, 3), dtype=np.uint8)]), Ctx()))
     assert len(out) == 1 and out[0].shape == (h * 4, w * 4, 3)
     stage.unload()
+
+
+def _load_engine_stream_helper():
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "engines" / "helpers" / "engine_stream.py"
+    spec = importlib.util.spec_from_file_location("engine_stream_helper", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _FakeIO:
+    """In-memory FramedIO stand-in for the Kandinsky clip loop."""
+
+    def __init__(self, msgs):
+        self.msgs = list(msgs)
+        self.frames = []
+        self.ends = 0
+
+    def read_msg(self):
+        return self.msgs.pop(0) if self.msgs else 0xFFFFFFFF
+
+    def write_frame(self, payload):
+        self.frames.append(np.frombuffer(payload, dtype=np.uint8).copy())
+
+    def write_end(self):
+        self.ends += 1
+
+
+def test_kandinsky_clip_loop_serves_multiple_streams_with_crossfade():
+    es = _load_engine_stream_helper()
+    H, W = 4, 4
+
+    def frame(v):
+        return np.full((H, W, 3), v, dtype=np.uint8)
+
+    # stream 1: 11 frames -> clip of 9 (writes 7, holds 2) + tail clip of 4 (cross-fade 2 + 2)
+    # stream 2: 5 frames -> one clip; the loop must survive END and serve the second stream
+    msgs = [frame(v).tobytes() for v in range(11)] + [0]
+    msgs += [frame(v).tobytes() for v in (100, 101, 102, 103, 104)] + [0]
+    io = _FakeIO(msgs)
+    es.stream_kandinsky_clips(io, lambda frames: np.stack(frames), H, W, L=9, O=2)
+    assert io.ends == 2
+    vals = [int(f[0]) for f in io.frames]  # flat RGB24 payload: every byte has the frame value
+    assert vals == list(range(11)) + [100, 101, 102, 103, 104]
+    assert all(f.size == H * W * 3 for f in io.frames)
+
+
+def test_kandinsky_clip_loop_short_stream_and_quit():
+    es = _load_engine_stream_helper()
+    H, W = 4, 4
+    msgs = [np.full((H, W, 3), v, dtype=np.uint8).tobytes() for v in (5, 6, 7)] + [0]
+    io = _FakeIO(msgs)  # then QUIT (default when messages run out)
+    es.stream_kandinsky_clips(io, lambda frames: np.stack(frames), H, W, L=9, O=2)
+    assert io.ends == 1
+    assert [int(f[0]) for f in io.frames] == [5, 6, 7]

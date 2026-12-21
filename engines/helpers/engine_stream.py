@@ -481,6 +481,77 @@ def run_kandinsky_imagesr(a, io: FramedIO) -> None:
     # unreachable
 
 
+def stream_kandinsky_clips(io: FramedIO, upscale, H: int, W: int, L: int, O: int) -> None:
+    """Clip-streaming loop for the Kandinsky VSR engine (unit-tested without the model).
+
+    Reads RGB24 frames from ``io`` and groups them into clips of ``L`` frames (the last
+    clip may be shorter); ``upscale(list_of_frames)`` returns ``np.ndarray [n, OH, OW, 3]``.
+    Up to ``O`` output frames at the end of a clip are held back and cross-faded with
+    the next clip's first ``O`` frames.  END ends the current stream and the loop waits
+    for the next one (one process serves every scene segment of a job); QUIT returns.
+    """
+    import numpy as np
+
+    pending = None  # last O output frames of the previous clip (float32, cross-fade)
+    buf: list = []
+
+    def _flush_pending() -> None:
+        nonlocal pending
+        if pending is not None:
+            for i in range(pending.shape[0]):
+                io.write_frame(np.clip(np.round(pending[i]), 0, 255).astype(np.uint8).tobytes())
+            pending = None
+
+    # One process serves every stream (scene segment) of the job: END ends the current
+    # stream and the loop goes back to waiting for the next one; QUIT exits.
+    while True:
+        eof = False
+        quit_now = False
+        while len(buf) < L and not eof:
+            msg = io.read_msg()
+            if msg == QUIT:
+                quit_now = True
+                break
+            if msg == END:
+                eof = True
+                break
+            buf.append(np.frombuffer(msg, dtype=np.uint8).reshape(H, W, 3))
+        if quit_now:
+            _flush_pending()
+            return
+        if not buf or (eof and pending is not None and len(buf) <= O):
+            # end of stream (or only the overlap of the previous clip is left)
+            _flush_pending()
+            buf = []
+            if eof:
+                io.write_end()
+            continue
+        t1 = time.time()
+        out = upscale(buf)
+        n = out.shape[0]
+        start = 0
+        if pending is not None:
+            k = min(O, n, pending.shape[0])
+            if k > 0:
+                w = np.linspace(1.0 / (k + 1), k / (k + 1), k, dtype=np.float32)[:, None, None, None]
+                mix = np.round(pending[:k] * (1.0 - w) + out[:k].astype(np.float32) * w)
+                mix = np.clip(mix, 0, 255).astype(np.uint8)
+                for i in range(k):
+                    io.write_frame(mix[i].tobytes())
+            start = k
+        keep = O if not eof else 0
+        end = max(start, n - keep)
+        for i in range(start, end):
+            io.write_frame(np.ascontiguousarray(out[i]).tobytes())
+        pending = out[end:].astype(np.float32) if (keep > 0 and end < n) else None
+        buf = buf[len(buf) - O:] if (not eof and O > 0) else []
+        log(f"clip of {n} frames: {end} written in {time.time() - t1:.1f}s")
+        if eof:
+            _flush_pending()
+            io.write_end()
+            buf = []
+
+
 # ---------------------------------------------------------------------------
 # Kandinsky-6-SR
 # ---------------------------------------------------------------------------
@@ -595,64 +666,7 @@ def run_kandinsky(a, io: FramedIO) -> None:
             out = out.round().clamp(0, 255).to(torch.uint8)
         return out.detach().cpu().numpy()
 
-    pending = None  # last O output frames of the previous clip (float32, cross-fade)
-    buf: list[np.ndarray] = []
-
-    def _flush_pending() -> None:
-        nonlocal pending
-        if pending is not None:
-            for i in range(pending.shape[0]):
-                io.write_frame(np.clip(np.round(pending[i]), 0, 255).astype(np.uint8).tobytes())
-            pending = None
-
-    # One process serves every stream (scene segment) of the job: END ends the current
-    # stream and the loop goes back to waiting for the next one; QUIT exits.
-    while True:
-        eof = False
-        quit_now = False
-        while len(buf) < L and not eof:
-            msg = io.read_msg()
-            if msg == QUIT:
-                quit_now = True
-                break
-            if msg == END:
-                eof = True
-                break
-            buf.append(np.frombuffer(msg, dtype=np.uint8).reshape(H, W, 3))
-        if quit_now:
-            _flush_pending()
-            return
-        if not buf or (eof and pending is not None and len(buf) <= O):
-            # end of stream (or only the overlap of the previous clip is left)
-            _flush_pending()
-            buf = []
-            if eof:
-                io.write_end()
-            continue
-        t1 = time.time()
-        out = upscale(buf)
-        n = out.shape[0]
-        start = 0
-        if pending is not None:
-            k = min(O, n, pending.shape[0])
-            if k > 0:
-                w = np.linspace(1.0 / (k + 1), k / (k + 1), k, dtype=np.float32)[:, None, None, None]
-                mix = np.round(pending[:k] * (1.0 - w) + out[:k].astype(np.float32) * w)
-                mix = np.clip(mix, 0, 255).astype(np.uint8)
-                for i in range(k):
-                    io.write_frame(mix[i].tobytes())
-            start = k
-        keep = O if not eof else 0
-        end = max(start, n - keep)
-        for i in range(start, end):
-            io.write_frame(np.ascontiguousarray(out[i]).tobytes())
-        pending = out[end:].astype(np.float32) if (keep > 0 and end < n) else None
-        buf = buf[len(buf) - O:] if (not eof and O > 0) else []
-        log(f"clip of {n} frames: {end} written in {time.time() - t1:.1f}s")
-        if eof:
-            _flush_pending()
-            io.write_end()
-            buf = []
+    stream_kandinsky_clips(io, upscale, H, W, L, O)
 
 
 # ---------------------------------------------------------------------------
