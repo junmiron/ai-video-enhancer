@@ -112,6 +112,18 @@ class MediaInfo:
         return float(num) / (float(den) if den else 1.0)
 
 
+def probe_audio(path: str | Path) -> list[dict]:
+    """Audio streams of any media file (video or audio-only), with stream indices.
+
+    Unlike :func:`probe` this does not require a video stream, so an external
+    audio file (e.g. the output of the audio enhancement pass) can be muxed.
+    """
+    cmd = [find_ffprobe(), "-v", "error", "-print_format", "json", "-show_streams", str(path)]
+    out = run_hidden(cmd, capture_output=True, text=True, check=True).stdout
+    data = json.loads(out)
+    return [s for s in data.get("streams", []) if s.get("codec_type") == "audio"]
+
+
 def probe(path: str | Path) -> MediaInfo:
     path = str(path)
     cmd = [find_ffprobe(), "-v", "error", "-print_format", "json", "-show_streams", "-show_format", path]

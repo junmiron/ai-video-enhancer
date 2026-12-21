@@ -55,6 +55,7 @@ _VIDEO_RESTORE_WINDOWS: dict[str, tuple[int, int]] = {
     "vrt_x4": (6, 2),
     "rvrt_x4": (16, 4),
     "basicvsr_pp_x4": (16, 4),
+    "realbasicvsr_x4": (16, 4),
 }
 
 
@@ -102,6 +103,10 @@ class SRRunner:
         self.width, self.height = width, height
         self.scale = spec.scale
         self.backend = backend
+        # fp16-unsafe archs (DAT / DAT-2 overflow to NaN in fp16 on real weights)
+        # run fp32 end to end: fp32 weights and a default-precision TRT engine.
+        self.precision = "default" if getattr(spec, "fp32", False) else "fp16"
+        self._dtype = torch.float32 if getattr(spec, "fp32", False) else torch.float16
 
         # Padded full-frame dims (model size constraints).
         self.pw = max(math.ceil(width / spec.pad_mod) * spec.pad_mod, spec.min_dim)
@@ -147,7 +152,7 @@ class SRRunner:
                 log.warning("ONNX runner unavailable for %s (%s); falling back to PyTorch-CUDA.", model_name, exc)
 
         if self._trt_runner is None and self._onnx_runner is None:
-            self._torch_model = load_sr(model_name, weights_path, device="cuda", dtype=torch.float16).eval()
+            self._torch_model = load_sr(model_name, weights_path, device="cuda", dtype=self._dtype).eval()
 
     # -- backend setup -------------------------------------------------------
 
@@ -189,7 +194,7 @@ class SRRunner:
         onnx_path = cache_dir / f"{self.spec.name}_{key}.onnx"
         # Versioned: bump _ENGINE_REV when builder settings change so stale engines
         # (keyed by input hash, not builder code) are rebuilt.
-        engine_path = cache_dir / f"{self.spec.name}_{key}_fp16_r{_ENGINE_REV}.engine"
+        engine_path = cache_dir / f"{self.spec.name}_{key}_{self.precision}_r{_ENGINE_REV}.engine"
 
         build_key = (self.spec.name, self.engine_w, self.engine_h, self.precision)
         if not engine_path.exists():
@@ -222,14 +227,14 @@ class SRRunner:
 
             torch.cuda.empty_cache()
             try:
-                build_engine(onnx_path, engine_path, precision="fp16")
+                build_engine(onnx_path, engine_path, precision=self.precision)
             except Exception as exc:  # noqa: BLE001 - retried once, then the caller falls back
                 # One retry: a transient builder failure would otherwise cost a full
                 # rebuild attempt (~2 min) on every segment, since the engine is never cached.
                 log.warning("TRT build for %s failed (%s); retrying once.", self.spec.name, exc)
                 torch.cuda.empty_cache()
                 try:
-                    build_engine(onnx_path, engine_path, precision="fp16")
+                    build_engine(onnx_path, engine_path, precision=self.precision)
                 except Exception:
                     _FAILED_ENGINE_BUILDS.add(build_key)
                     log.warning(
@@ -238,7 +243,8 @@ class SRRunner:
                     )
                     raise
         self._trt_runner = TrtRunner(engine_path)
-        log.info("SR TRT runner ready (%s fp16, engine %dx%d)", self.spec.name, self.engine_w, self.engine_h)
+        log.info("SR TRT runner ready (%s %s, engine %dx%d)", self.spec.name,
+                 "fp32" if self.precision == "default" else "fp16", self.engine_w, self.engine_h)
 
     # -- inference -----------------------------------------------------------
 

@@ -6,13 +6,14 @@ a sensible default selection (the same models the app presets use).
 """
 from __future__ import annotations
 
-TASK_ORDER = ("sr", "fi", "restore", "depth", "face")
+TASK_ORDER = ("sr", "fi", "restore", "depth", "face", "audio")
 TASK_TITLES = {
     "sr": "Upscale (super-resolution)",
     "fi": "Frame interpolation",
     "restore": "Artifact repair",
     "depth": "Depth maps & 3D",
     "face": "Face restoration",
+    "audio": "Audio enhancement (RNNoise)",
 }
 
 # name -> (button label, model names).  Ticking a pack adds its models to the

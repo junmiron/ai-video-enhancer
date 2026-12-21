@@ -44,6 +44,14 @@ class PipelineConfig:
     crf: int = 19
     container: str = "mp4"
     audio_passthrough: bool = True
+    # SDR -> HDR10 conversion at final encode (algorithmic; see aive.stages.encode)
+    hdr_enabled: bool = False
+    hdr_peak_nits: int = 1000  # 600 | 1000 | 1500 | 2000 | 4000
+    # Audio enhancement at final encode (FFmpeg filter pass; aive/stages/audio)
+    audio_enhance_enabled: bool = False
+    audio_enhance_mode: str = "denoise"  # denoise | upsample48k | denoise_upsample48k | loudnorm
+    audio_denoise: str = "rnnoise_sh"  # rnnoise_sh | rnnoise_mp | afftdn
+    audio_source: str | None = None  # external audio file instead of the video's own track
     keep_workspace: bool = False
     # Stage order (design.md §3.1): fi_first (TAS-proven, fast) | sr_first (max motion detail).
     stage_order: str = "fi_first"
@@ -120,6 +128,12 @@ class PipelineConfig:
             crf=s.crf,
             container=s.container,
             audio_passthrough=s.audio_passthrough,
+            hdr_enabled=bool(getattr(s, "hdr_enabled", False)),
+            hdr_peak_nits=int(getattr(s, "hdr_peak_nits", 1000)),
+            audio_enhance_enabled=bool(getattr(s, "audio_enhance_enabled", False)),
+            audio_enhance_mode=getattr(s, "audio_enhance_mode", "denoise"),
+            audio_denoise=getattr(s, "audio_denoise", "rnnoise_sh"),
+            audio_source=getattr(s, "audio_source", None),
             keep_workspace=s.keep_workspace,
             stage_order=s.stage_order,
             fi_enabled=s.fi_enabled,
@@ -287,6 +301,8 @@ class PipelineConfig:
     # generated after enhance, so toggling it must not invalidate GPU checkpoints.
     _NON_CONTENT_FIELDS = frozenset({
         "output_codec", "crf", "container", "audio_passthrough", "keep_workspace",
+        "hdr_enabled", "hdr_peak_nits",
+        "audio_enhance_enabled", "audio_enhance_mode", "audio_denoise", "audio_source",
         "depth_enabled", "depth_model", "depth_output", "depth_quality",
         "depth_window", "depth_post_upscale",
         "stereo_enabled", "stereo_format", "stereo_separation", "stereo_convergence", "stereo_inpaint",
@@ -692,8 +708,30 @@ def run_pipeline(
             raise PipelineCancelled()
         t_final = time.time()
         _emit(StageStarted(stage="encode", total_frames=total_frames))
-        log.info("Final encode: %s crf=%d -> %s", cfg.output_codec, cfg.crf, output_path)
+        hdr_peak = cfg.hdr_peak_nits if cfg.hdr_enabled else None
+        if hdr_peak is not None:
+            log.info("Final encode: %s crf=%d HDR10 peak=%d nits (SDR -> HDR) -> %s",
+                     cfg.output_codec, cfg.crf, hdr_peak, output_path)
+        else:
+            log.info("Final encode: %s crf=%d -> %s", cfg.output_codec, cfg.crf, output_path)
         audio_src = input_path if cfg.audio_passthrough else None
+        if cfg.audio_source:
+            audio_src = cfg.audio_source
+        if cfg.audio_enhance_enabled:
+            from ..stages.audio.enhance import AudioConfig, enhance_audio
+
+            acfg = AudioConfig(
+                enabled=True, mode=cfg.audio_enhance_mode, denoise=cfg.audio_denoise,
+                source=cfg.audio_source,
+            )
+            try:
+                enhanced = enhance_audio(
+                    acfg.source or input_path, store.dir / "audio_enhanced", acfg, container=cfg.container
+                )
+                if enhanced is not None:
+                    audio_src = enhanced
+            except Exception as exc:  # never fail the job over audio enhancement
+                log.warning("Audio enhancement failed (%s); keeping the original audio track.", exc)
         concat_encode(
             store.concat_list_file(),
             output_path,
@@ -702,6 +740,7 @@ def run_pipeline(
             crf=cfg.crf,
             container=cfg.container,
             audio_src=audio_src,
+            hdr_peak=hdr_peak,
         )
         _emit(StageFinished(stage="encode", elapsed_s=time.time() - t_final))
 
@@ -758,6 +797,7 @@ def run_pipeline(
         "segments_total": len(segments),
         "resumed_from": resumed_from,
         "output_fps": out_fps_str,
+        "hdr_peak_nits": hdr_peak,
         "output_frames": total_frames,
         "output_width": out_w,
         "output_height": out_h,

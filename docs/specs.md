@@ -38,6 +38,22 @@
   - Runner in `aive/stages/upscale/_seedvr/runner.py`.
 - **License**: Apache-2.0.
 
+### 1.4 NERVE x2 / x4 (Phips/NERVE — "OptiPulsar" in FFmpeg Forge)
+- **Architecture**: norm-free Conv-ReLU-Conv residual stack — 5x5 stem (64 ch), 24 residual blocks, PixelShuffle head plus a bicubic base residual. ~0.7M params at x2, ~1.8M at x4. No normalization, no attention.
+- **Implementation**: `aive/stages/upscale/_nerve_arch.py`; registered as `nerve_x2` (scale 2, `max_scale=2`) and `nerve_x4` (scale 4). Weights are `.safetensors` (7.1 MB each, `Phips/NERVE` `models/2x_NERVE_release.safetensors` / `4x_NERVE_release.safetensors`, sha256 pinned in the manifest); `load_sr_state_dict` reads safetensors directly.
+- **License**: Apache-2.0 (Phips/NERVE).
+
+### 1.5 DAT x4 family (Dual Aggregation Transformer, ICCV 2023)
+- **Architecture**: inter-block and intra-block window attention with dual spatial/channel aggregation (Chen et al., ICCV 2023). Variants registered: `dat_x4` (split 8x32, embed 180, 6x6 blocks, expansion 4), `dat_2_x4` (expansion 2), `dat_s_x4` (split 8x16, expansion 2), `dat_light_x4` (60 ch, 18 blocks, 3conv residual, pixelshuffledirect).
+- **Implementation**: `aive/stages/upscale/_dat_arch.py` (vendored from zhengchen1999/DAT, basicsr registry removed, timm >= 1.0 imports). Checkpoints are `{"params": state_dict}` from the official Google Drive folder (154.7 / 140.3 / 88.3 / 45.8 MB).
+- **Precision**: `dat_x4` and `dat_2_x4` **overflow to NaN in fp16** on real weights (measured) — their specs set `fp32=True`, so the runner loads fp32 weights and builds a default-precision (fp32) TRT engine. `dat_s_x4` / `dat_light_x4` are fp16-safe. Window attention requires input dims divisible by the split size (pad_mod 32 / 32 / 16 / 32).
+- **License**: Apache-2.0 (zhengchen1999/DAT).
+
+### 1.6 RealBasicVSR x4 (CVPR 2022, real-world video SR)
+- **Architecture**: iterative image-cleaning module (up to 3 residual passes until the residue drops below 5/255 — the upstream test setting) followed by BasicVSR bidirectional propagation with SPyNet optical flow and x4 PixelShuffle upsampling (64 ch, 20 propagation + 20 cleaning blocks).
+- **Implementation**: `aive/stages/upscale/_realbasicvsr_arch.py`, reusing the MMEditing-lineage helpers already vendored for BasicVSR++ (`_basicvsr_pp_arch`: flow_warp, PixelShufflePack, ResidualBlocksWithInputConv, SPyNet). Runs as a sliding-window clip model (`_VIDEO_RESTORE_WINDOWS["realbasicvsr_x4"] = (16, 4)`), fp32. Checkpoint: `realbasicvsr_c64b20_1x30x8_lr5e-5_150k_reds_20211104-52f77c2c.pth` (148.2 MB); the loader prefers the `generator_ema.` weights, matching the official `is_use_ema=True` inference.
+- **License**: Apache-2.0 (OpenMMLab MMEditing).
+
 ---
 
 ## Spec 2: Best Modern Open-Source Frame Interpolation Models (Transformer & Diffusion)
@@ -155,3 +171,27 @@ Given an enhanced RGB frame $I(x, y)$ and normalized depth map $D(x, y) \in [0.0
 - **No Vulkan/NCNN backend.** The only Python binding (`rife-ncnn-vulkan-python`, last release 1.2.1) ships sdist-only (needs Vulkan SDK + SWIG + MSVC to build), exposes `Rife(gpuid, model).process(PIL, PIL)` at the t=0.5 midpoint only (no timestep, no `rife-v4.25` weights), and cannot honour `runner(img0, img1, t)`. The dead option and code were removed in Dec 2026.
 - Manifest `backends` flags describe what is actually wired: `onnx: true` only on SR frame models; `vulkan` keys removed.
 - Frame interpolation has exactly two real backends: TensorRT and PyTorch-CUDA. Selecting `onnx` (or any other value) for FI falls back to CUDA and logs it.
+
+
+---
+
+## Spec 7: SDR -> HDR10 (inverse tone mapping)
+
+- **Option**: `hdr_enabled` + `hdr_peak_nits` (Settings -> Output; 600 / 1000 / 1500 / 2000 / 4000 nits). Applied at the **final encode**; encode-only settings do not invalidate GPU checkpoints.
+- **Method** (algorithmic, the same chain FFmpeg Forge uses; no neural network):
+  1. `zscale` SDR RGB full-range BT.709 -> PQ BT.2020, SDR white at 203 nits (ITU-R BT.2408), `npl=203` (`tin=iec61966-2-1:pin=bt709:min=bt709:rin=pc`, because the lossless FFV1 chunks are RGB).
+  2. `format=yuv444p16le` + `lutyuv=y='...'` expands highlights on the PQ luma only (chroma untouched): decode PQ to nits, normalise to 203 nits, leave everything below 60% of SDR white linear, quadratic ramp up to the peak, re-encode PQ.
+  3. `zscale=r=tv,format=yuv420p10le` -> x265 `main10` with `-color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc` and `x265-params ...:hdr10=1:repeat-headers=1:hdr10-opt=1:master-display=G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(<peak*10000>,50):max-cll=<peak>,<min(400, peak/2)>`.
+- **Verified** (ffprobe on the 5 s end-to-end output): `pix_fmt yuv420p10le`, `profile Main 10`, tags `bt2020 / smpte2084 / bt2020nc`, mastering display `max_luminance 10000000/10000` (1000 nits), content light `max_content 1000 / max_average 400`.
+- **Codec**: H.265 10-bit only; H.264 raises a clear error. NVENC HEVC gets the PQ/BT.2020 tags (NVENC does not write mastering-display SEI).
+- **Not available here**: NVIDIA RTX TrueHDR (`truehdr_cuda`) — the installed ffmpeg builds (Gyan 9.1, the RTX build with `fruc_vulkan`) do not include the filter, and it needs the NVIDIA filter data package.
+
+## Spec 8: Audio enhancement pass
+
+- **Options**: `audio_enhance_enabled`, `audio_enhance_mode` (`denoise` | `upsample48k` | `denoise_upsample48k` | `loudnorm`), `audio_denoise` (`rnnoise_sh` | `rnnoise_mp` | `afftdn`), `audio_source` (optional external audio file). Encode-only: runs after the video encode and its output is stream-copied into the final file.
+- **Implementation**: `aive/stages/audio/enhance.py`; one FFmpeg `-af` pass:
+  - denoise: `arnndn=m=<RNNoise .rnnn model>` (neural; manifest task `audio`, ~297 KB, sha256 pinned) or `afftdn=nr=12:nf=-40:tn=1` (FFmpeg's own FFT denoiser, no model);
+  - 48 kHz: `aresample=48000:resampler=soxr:precision=28,highshelf=f=12000:t=q:w=1:g=2`;
+  - loudness: `loudnorm=I=-16:TP=-1.5:LRA=11` (EBU R128 streaming target).
+  Output: AAC 256k in `.m4a` (MP4) or FLAC in `.flac` (MKV; a trailing `aresample=48000` re-chunks loudnorm's 192000-sample frames, which FLAC rejects).
+- **Blocked**: AudioSR and Demucs (music separation / AI upmix) need `torchaudio`; the last release (2.11.1) has no build that loads against torch 2.12 (`libtorchaudio.pyd` fails to load — verified), and AudioSR additionally pins numpy <= 1.23.5 / transformers 4.30 with 6.2 GB weights.

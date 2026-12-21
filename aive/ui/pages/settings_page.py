@@ -13,9 +13,11 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
+    QFileDialog,
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QRadioButton,
     QScrollArea,
@@ -371,6 +373,60 @@ class SettingsPage(QWidget):
         gl.addLayout(qrow)
         self.audio_cb = QCheckBox("Audio: passthrough (no re-encode)")
         gl.addWidget(self.audio_cb)
+
+        # SDR -> HDR10 (algorithmic inverse tone mapping; the FFmpeg Forge method)
+        hdr_row = QHBoxLayout()
+        self.hdr_cb = QCheckBox("Convert SDR to HDR10 (inverse tone-map)")
+        self.hdr_cb.setToolTip(
+            "Converts SDR (BT.709) video to HDR10 (PQ / BT.2020) at the final encode.\n"
+            "Algorithmic inverse tone mapping with FFmpeg zscale + lutyuv, like FFmpeg Forge —\n"
+            "no neural network: SDR white stays at 203 nits and highlights are expanded up to\n"
+            "the chosen peak brightness. x265 writes HDR10 mastering-display + MaxCLL metadata.\n"
+            "Needs a 10-bit codec (H.265 10-bit)."
+        )
+        hdr_row.addWidget(self.hdr_cb)
+        hdr_row.addWidget(QLabel("Peak:"))
+        self.hdr_peak_combo = QComboBox()
+        for nits in (600, 1000, 1500, 2000, 4000):
+            self.hdr_peak_combo.addItem(f"{nits} nits", nits)
+        self.hdr_peak_combo.setCurrentIndex(1)
+        hdr_row.addWidget(self.hdr_peak_combo)
+        hdr_row.addStretch(1)
+        gl.addLayout(hdr_row)
+        lay.addWidget(g)
+
+        # -- Audio enhancement -----------------------------------------------------
+        g, gl = _group("Audio enhancement (denoise / 48 kHz / loudness)")
+        self.audio_enh_cb = QCheckBox("Enhance the audio track (or an external audio file)")
+        arow = QHBoxLayout()
+        arow.addWidget(self.audio_enh_cb)
+        arow.addStretch(1)
+        gl.addLayout(arow)
+
+        arow2 = QHBoxLayout()
+        arow2.addWidget(QLabel("Mode:"))
+        self.audio_mode_combo = QComboBox()
+        self.audio_mode_combo.addItem("Denoise (RNNoise neural)", "denoise")
+        self.audio_mode_combo.addItem("48 kHz bandwidth upsampling (soxr + air)", "upsample48k")
+        self.audio_mode_combo.addItem("Denoise + 48 kHz", "denoise_upsample48k")
+        self.audio_mode_combo.addItem("Loudness normalize (EBU R128, -16 LUFS)", "loudnorm")
+        arow2.addWidget(self.audio_mode_combo, 1)
+        arow2.addWidget(QLabel("Denoiser:"))
+        self.audio_denoise_combo = QComboBox()
+        self.audio_denoise_combo.addItem("RNNoise — somnolent-hogwash (gentle)", "rnnoise_sh")
+        self.audio_denoise_combo.addItem("RNNoise — marathon-prescription (stronger)", "rnnoise_mp")
+        self.audio_denoise_combo.addItem("FFmpeg afftdn (no model)", "afftdn")
+        arow2.addWidget(self.audio_denoise_combo)
+        gl.addLayout(arow2)
+
+        arow3 = QHBoxLayout()
+        arow3.addWidget(QLabel("External audio file (optional):"))
+        self.audio_source_edit = QLineEdit()
+        self.audio_source_edit.setPlaceholderText("Leave empty to use the video's own audio track")
+        arow3.addWidget(self.audio_source_edit, 1)
+        self.audio_browse_btn = QPushButton("Browse…")
+        arow3.addWidget(self.audio_browse_btn)
+        gl.addLayout(arow3)
         lay.addWidget(g)
 
         # -- Advanced ---------------------------------------------------------------
@@ -469,7 +525,8 @@ class SettingsPage(QWidget):
             self.depth_out_combo, self.container_combo, self.codec_combo,
             self.order_combo, self.backend_combo,
             self.ws_aspect_combo, self.ws_mode_combo, self.stereo_format_combo,
-            self.face_model_combo,
+            self.face_model_combo, self.hdr_peak_combo,
+            self.audio_mode_combo, self.audio_denoise_combo,
         ):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
         for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin):
@@ -477,7 +534,7 @@ class SettingsPage(QWidget):
         for w in (
             self.sr_cb, self.sr_pass2_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
             self.ws_cb, self.depth_cb, self.stereo_cb, self.audio_cb, self.scene_cb, self.keep_cb,
-            self.face_cb,
+            self.face_cb, self.hdr_cb, self.audio_enh_cb,
         ):
             w.toggled.connect(self._on_change)
         for rb in (self.mode_auto, self.mode_detect, self.mode_manual):
@@ -490,6 +547,8 @@ class SettingsPage(QWidget):
             cb.toggled.connect(self._on_change)
         self.update_btn.clicked.connect(self._check_updates)
         self.models_btn.clicked.connect(self.models_requested.emit)
+        self.audio_source_edit.textChanged.connect(lambda _t: self._on_change())
+        self.audio_browse_btn.clicked.connect(self._browse_audio_source)
 
     # -- model combos ---------------------------------------------------------
 
@@ -579,6 +638,17 @@ class SettingsPage(QWidget):
                 if name == model:
                     self.quality_combo.setCurrentIndex(i)
                     break
+
+    def _browse_audio_source(self) -> None:
+        """Pick an external audio file to use instead of the video's own track."""
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Choose an audio file",
+            self.audio_source_edit.text() or "",
+            "Audio files (*.wav *.flac *.mp3 *.m4a *.aac *.ogg *.opus *.ac3 *.wma *.aiff);;All files (*)",
+        )
+        if path:
+            self.audio_source_edit.setText(path)
 
     def current_preset_key(self) -> str:
         return PRESET_ORDER[self.preset_combo.currentIndex()]
@@ -684,6 +754,12 @@ class SettingsPage(QWidget):
             self._set_combo_by_data(self.codec_combo, s.output_codec)
             self.crf_spin.setValue(int(s.crf))
             self.audio_cb.setChecked(bool(s.audio_passthrough))
+            self.hdr_cb.setChecked(bool(getattr(s, "hdr_enabled", False)))
+            self._set_combo_by_data(self.hdr_peak_combo, int(getattr(s, "hdr_peak_nits", 1000)))
+            self.audio_enh_cb.setChecked(bool(getattr(s, "audio_enhance_enabled", False)))
+            self._set_combo_by_data(self.audio_mode_combo, getattr(s, "audio_enhance_mode", "denoise"))
+            self._set_combo_by_data(self.audio_denoise_combo, getattr(s, "audio_denoise", "rnnoise_sh"))
+            self.audio_source_edit.setText(str(getattr(s, "audio_source", "") or ""))
             self.scene_cb.setChecked(bool(s.scene_split))
             self.keep_cb.setChecked(bool(s.keep_workspace))
             self._set_combo_by_data(self.order_combo, getattr(s, "stage_order", "fi_first"))
@@ -710,6 +786,12 @@ class SettingsPage(QWidget):
             "crf": int(self.crf_spin.value()),
             "container": self.container_combo.currentData(),
             "audio_passthrough": bool(self.audio_cb.isChecked()),
+            "hdr_enabled": bool(self.hdr_cb.isChecked()),
+            "hdr_peak_nits": int(self.hdr_peak_combo.currentData() or 1000),
+            "audio_enhance_enabled": bool(self.audio_enh_cb.isChecked()),
+            "audio_enhance_mode": self.audio_mode_combo.currentData() or "denoise",
+            "audio_denoise": self.audio_denoise_combo.currentData() or "rnnoise_sh",
+            "audio_source": (self.audio_source_edit.text().strip() or None),
             "scene_split": bool(self.scene_cb.isChecked()),
             "keep_workspace": bool(self.keep_cb.isChecked()),
             "stage_order": self.order_combo.currentData(),

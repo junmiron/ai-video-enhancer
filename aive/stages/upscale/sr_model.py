@@ -46,6 +46,13 @@ SR_MODELS = (
     "vrt_x4",
     "rvrt_x4",
     "basicvsr_pp_x4",
+    "realbasicvsr_x4",
+    "nerve_x2",
+    "nerve_x4",
+    "dat_x4",
+    "dat_s_x4",
+    "dat_2_x4",
+    "dat_light_x4",
 )
 
 
@@ -59,6 +66,7 @@ class SRModelSpec:
     min_dim: int  # minimum input dim in px (0 = none); reflect-pad limit for cugan
     bytes_per_pixel: float  # conservative fp16 peak-activation estimate, per INPUT pixel
     max_scale: int = 4  # maximum supported clean scale factor without degradation
+    fp32: bool = False  # model overflows in fp16 (NaN) -> run fp32 weights and fp32 TRT engine
 
 
 SPECS: dict[str, SRModelSpec] = {
@@ -105,6 +113,32 @@ SPECS: dict[str, SRModelSpec] = {
     # BasicVSR++
     "basicvsr_pp_x4": SRModelSpec(
         name="basicvsr_pp_x4", scale=4, pad_mod=64, min_dim=64, bytes_per_pixel=2000.0, max_scale=4
+    ),
+    # RealBasicVSR (recurrent, SPyNet flow; x4 only; windowed clip runner)
+    "realbasicvsr_x4": SRModelSpec(
+        name="realbasicvsr_x4", scale=4, pad_mod=1, min_dim=64, bytes_per_pixel=3500.0, max_scale=4
+    ),
+    # NERVE (Phips/NERVE, ~1.8M params): norm-free Conv-ReLU-Conv blocks, x2 / x4
+    "nerve_x2": SRModelSpec(
+        name="nerve_x2", scale=2, pad_mod=1, min_dim=0, bytes_per_pixel=900.0, max_scale=2
+    ),
+    "nerve_x4": SRModelSpec(
+        name="nerve_x4", scale=4, pad_mod=1, min_dim=0, bytes_per_pixel=900.0, max_scale=4
+    ),
+    # Dual Aggregation Transformer (DAT, ICCV 2023): window attention needs dims
+    # divisible by the split size (H % 8, W % 32 for DAT / DAT-2 / DAT-light; W % 16 for DAT-S)
+    # DAT / DAT-2 overflow in fp16 (measured: NaN output on real weights); fp32 is exact.
+    "dat_x4": SRModelSpec(
+        name="dat_x4", scale=4, pad_mod=32, min_dim=32, bytes_per_pixel=2600.0, max_scale=4, fp32=True
+    ),
+    "dat_s_x4": SRModelSpec(
+        name="dat_s_x4", scale=4, pad_mod=16, min_dim=32, bytes_per_pixel=2400.0, max_scale=4
+    ),
+    "dat_2_x4": SRModelSpec(
+        name="dat_2_x4", scale=4, pad_mod=32, min_dim=32, bytes_per_pixel=2600.0, max_scale=4, fp32=True
+    ),
+    "dat_light_x4": SRModelSpec(
+        name="dat_light_x4", scale=4, pad_mod=32, min_dim=32, bytes_per_pixel=1200.0, max_scale=4
     ),
 }
 
@@ -205,6 +239,37 @@ def build_sr(name: str, device: str = "cuda", dtype=None):
         from ._basicvsr_pp_arch import BasicVSRPlusPlus
 
         model = BasicVSRPlusPlus(mid_channels=64, num_blocks=7, is_low_res_input=True)
+    elif name == "realbasicvsr_x4":
+        from ._realbasicvsr_arch import RealBasicVSRNet
+
+        # Released checkpoint (c64b20, REDS 150k): 64 ch, 20 propagation blocks,
+        # 20 cleaning blocks; dynamic_refine_thres=5 is the upstream test setting.
+        model = RealBasicVSRNet(
+            mid_channels=64, num_propagation_blocks=20, num_cleaning_blocks=20, dynamic_refine_thres=5
+        )
+    elif name in ("nerve_x2", "nerve_x4"):
+        from ._nerve_arch import NERVE
+
+        model = NERVE(dim=64, n_blocks=24, upscale=2 if name == "nerve_x2" else 4)
+    elif name in ("dat_x4", "dat_s_x4", "dat_2_x4", "dat_light_x4"):
+        from ._dat_arch import DAT
+
+        # Official x4 configs (options/Train/train_*_x4.yml):
+        #   DAT       split [8,32], depth [6]*6, embed 180, heads 6, expansion 4, 1conv, pixelshuffle
+        #   DAT-2     split [8,32], depth [6]*6, embed 180, heads 6, expansion 2, 1conv, pixelshuffle
+        #   DAT-S     split [8,16], depth [6]*6, embed 180, heads 6, expansion 2, 1conv, pixelshuffle
+        #   DAT-light depth [18],   embed 60, heads [6], expansion 2, 3conv, pixelshuffledirect
+        cfg = {
+            "dat_x4": dict(split_size=[8, 32], depth=[6] * 6, embed_dim=180, num_heads=[6] * 6,
+                           expansion_factor=4, resi_connection="1conv", upsampler="pixelshuffle"),
+            "dat_2_x4": dict(split_size=[8, 32], depth=[6] * 6, embed_dim=180, num_heads=[6] * 6,
+                             expansion_factor=2, resi_connection="1conv", upsampler="pixelshuffle"),
+            "dat_s_x4": dict(split_size=[8, 16], depth=[6] * 6, embed_dim=180, num_heads=[6] * 6,
+                             expansion_factor=2, resi_connection="1conv", upsampler="pixelshuffle"),
+            "dat_light_x4": dict(split_size=[8, 32], depth=[18], embed_dim=60, num_heads=[6],
+                                 expansion_factor=2, resi_connection="3conv", upsampler="pixelshuffledirect"),
+        }[name]
+        model = DAT(upscale=4, in_chans=3, img_size=64, img_range=1.0, **cfg)
     else:
         raise ValueError(f"Unknown SR model '{name}'. Known: {list(SPECS)}")
     if dtype is not None:
@@ -229,6 +294,12 @@ def unwrap_sr_state(state: dict) -> dict:
             state = dict(inner)
             break
 
+    # GAN-trained releases (e.g. RealBasicVSR) store both generator.* and the EMA
+    # copy generator_ema.*; upstream inference uses the EMA weights (is_use_ema=True).
+    ema_subset = {k[len("generator_ema."):]: v for k, v in state.items() if k.startswith("generator_ema.")}
+    if ema_subset:
+        state = ema_subset
+
     # Strip module wrappers: "generator.", "module.", "model."
     cleaned = {}
     for k, v in state.items():
@@ -246,10 +317,15 @@ def load_sr_state_dict(weights_path: str | Path) -> dict:
     """Load + unwrap SR weights from disk."""
     import torch
 
-    try:
-        state = torch.load(str(weights_path), map_location="cpu", weights_only=True)
-    except Exception:
-        state = torch.load(str(weights_path), map_location="cpu", weights_only=False)
+    if str(weights_path).lower().endswith(".safetensors"):
+        from safetensors.torch import load_file
+
+        state = load_file(str(weights_path))
+    else:
+        try:
+            state = torch.load(str(weights_path), map_location="cpu", weights_only=True)
+        except Exception:
+            state = torch.load(str(weights_path), map_location="cpu", weights_only=False)
     if isinstance(state, dict):
         # Some checkpoints store tensors under a top-level key only.
         return unwrap_sr_state(state)

@@ -645,6 +645,178 @@
       "recommended_for": "default face restoration — strong identity-preserving detail recovery",
       "notes": "CodeFormer (Zhou et al., NeurIPS 2022): discrete codebook lookup transformer. Arch vendored at aive/stages/face/_upstream/codeformer_arch.py; official checkpoint loads strictly (515/515 keys, weights_only=True). Native fidelity knob w: 0 = maximum prior restoration, 1 = closest to input.",
       "size_bytes": 376637898
+    },
+    {
+      "name": "nerve_x2",
+      "task": "sr",
+      "version": "NERVE release (2x)",
+      "urls": [
+        "https://huggingface.co/Phips/NERVE/resolve/main/models/2x_NERVE_release.safetensors"
+      ],
+      "sha256": "241dc6a6cb2e3ef8bd66493c36bb6a900bf4ca97491d0d1462d42ecb4d989693",
+      "min_vram_gb": 1,
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true
+      },
+      "license": "Apache-2.0 (Phips/NERVE)",
+      "recommended_for": "fast lightweight 2x super-resolution (norm-free Conv-ReLU-Conv, ~0.7M params) - anime and live action",
+      "notes": "NERVE 2x release (Phips/NERVE): 5x5 stem, 24 residual blocks at 64 channels, PixelShuffle head with a bicubic base residual. Trained on CC0 data with the Real-ESRGAN degradation pipeline. No normalization, no attention: very fast and exports cleanly to ONNX/TensorRT. 'OptiPulsar' in FFmpeg Forge.",
+      "size_bytes": 7129504
+    },
+    {
+      "name": "nerve_x4",
+      "task": "sr",
+      "version": "NERVE release (4x)",
+      "urls": [
+        "https://huggingface.co/Phips/NERVE/resolve/main/models/4x_NERVE_release.safetensors"
+      ],
+      "sha256": "07bee958c168b561ec8d31ffe319ba6aa8ad3b67726633994e3d65687708fb98",
+      "min_vram_gb": 1,
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true
+      },
+      "license": "Apache-2.0 (Phips/NERVE)",
+      "recommended_for": "fast lightweight 4x super-resolution (norm-free Conv-ReLU-Conv, ~1.8M params) - anime and live action",
+      "notes": "NERVE 4x release (Phips/NERVE): same architecture as the 2x model with a 4x PixelShuffle head and bicubic base residual. Warm-started from the 2x body. 'OptiPulsar' in FFmpeg Forge.",
+      "size_bytes": 7212448
+    },
+    {
+      "name": "dat_x4",
+      "task": "sr",
+      "version": "DAT x4 (ICCV 2023)",
+      "urls": [
+        "https://drive.google.com/file/d/1pEhXmg--IWHaZOwHUFdh7TEJqt2qeuYg/view"
+      ],
+      "sha256": "391a6ce69899dff5ea3214557e9d585608254579217169faf3d4c353caff049e",
+      "min_vram_gb": 10,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": true
+      },
+      "license": "Apache-2.0 (zhengchen1999/DAT)",
+      "recommended_for": "state-of-the-art transformer super-resolution x4 (Dual Aggregation Transformer, ICCV 2023)",
+      "notes": "DAT (Chen et al., ICCV 2023): dual aggregation (spatial + channel) with inter-block and intra-block window attention. Official DAT x4 checkpoint (embed 180, 6x6 blocks, split 8x32, expansion 4). Input dims are padded to multiples of 32.",
+      "size_bytes": 154692051
+    },
+    {
+      "name": "dat_2_x4",
+      "task": "sr",
+      "version": "DAT-2 x4 (ICCV 2023)",
+      "urls": [
+        "https://drive.google.com/file/d/1sfB15jklXRjGiZZWgYXZAYc2Ut4TuKOz/view"
+      ],
+      "sha256": "05b5c17bb5d1939ec0ec6b9368368d82d8c45b80c134e370f798efec0aeec395",
+      "min_vram_gb": 10,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": true
+      },
+      "license": "Apache-2.0 (zhengchen1999/DAT)",
+      "recommended_for": "balanced transformer super-resolution x4 (DAT-2: DAT with smaller expansion factor 2)",
+      "notes": "DAT-2 x4 (Chen et al., ICCV 2023): the DAT variant with MLP expansion factor 2 instead of 4 - nearly the same quality as DAT at lower cost. Official checkpoint (embed 180, 6x6 blocks, split 8x32). Input dims are padded to multiples of 32.",
+      "size_bytes": 140333139
+    },
+    {
+      "name": "dat_s_x4",
+      "task": "sr",
+      "version": "DAT-S x4 (ICCV 2023)",
+      "urls": [
+        "https://drive.google.com/file/d/1iY30DyLYjar-2DjrJtAv2chCOlw4xiOj/view"
+      ],
+      "sha256": "2ba8a7cbe2fd88f3499d08d1b353fa17a98b815832f4426a7144a0ef9f3bfcf7",
+      "min_vram_gb": 8,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": true
+      },
+      "license": "Apache-2.0 (zhengchen1999/DAT)",
+      "recommended_for": "smaller-window transformer super-resolution x4 (DAT-S: split window 8x16, expansion 2)",
+      "notes": "DAT-S x4 (Chen et al., ICCV 2023): DAT with a smaller spatial split window (8x16) and expansion 2 - lighter than DAT/DAT-2. Official checkpoint (embed 180, 6x6 blocks). Input dims are padded to multiples of 16.",
+      "size_bytes": 88290131
+    },
+    {
+      "name": "dat_light_x4",
+      "task": "sr",
+      "version": "DAT-light x4 (ICCV 2023)",
+      "urls": [
+        "https://drive.google.com/file/d/12m8cZ_vkztI5VsQemoHnbVVBm1ZtQe7J/view"
+      ],
+      "sha256": "e18223fc41500e72e6bd576f2a576eae0818f58fa8cc8646a2233f5faf7d0f74",
+      "min_vram_gb": 3,
+      "backends": {
+        "tensorrt": true,
+        "cuda": true,
+        "onnx": true
+      },
+      "license": "Apache-2.0 (zhengchen1999/DAT)",
+      "recommended_for": "lightweight transformer super-resolution x4 (DAT-light: 60 channels, 18 blocks, pixelshuffledirect)",
+      "notes": "DAT-light x4 (Chen et al., ICCV 2023): the lightweight DAT variant (embed 60, 18 blocks, 3conv residual, pixelshuffledirect head). Official checkpoint. Input dims are padded to multiples of 32.",
+      "size_bytes": 45819662
+    },
+    {
+      "name": "realbasicvsr_x4",
+      "task": "sr",
+      "version": "RealBasicVSR REDS (x4)",
+      "kind": "clip",
+      "urls": [
+        "https://download.openmmlab.com/mmediting/restorers/real_basicvsr/realbasicvsr_c64b20_1x30x8_lr5e-5_150k_reds_20211104-52f77c2c.pth"
+      ],
+      "sha256": "52f77c2c835aaa3fe675b3959b2f85010a6c6f63f77f7e279394646e55a4e376",
+      "min_vram_gb": 8,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "Apache-2.0 (OpenMMLab MMEditing / Kelvin Chan)",
+      "recommended_for": "temporal video restoration and upscale x4 (real-world degraded footage, recurrent propagation)",
+      "notes": "RealBasicVSR (Chan et al., CVPR 2022): iterative image-cleaning module plus BasicVSR bidirectional propagation with SPyNet optical flow, trained with a real-world degradation pipeline (REDS). Runs as a sliding-window clip model; EMA weights (generator_ema) are loaded, matching the official is_use_ema=True inference.",
+      "size_bytes": 148239017
+    },
+    {
+      "name": "rnnoise_sh",
+      "task": "audio",
+      "version": "rnnoise-models 2018",
+      "urls": [
+        "https://raw.githubusercontent.com/GregorR/rnnoise-models/master/somnolent-hogwash-2018-09-01/sh.rnnn"
+      ],
+      "sha256": "70bb6685eb0c2a1d18e2918dca3fbfbd39317010b1802eb1b6ea73a92f3fdec0",
+      "min_vram_gb": 0,
+      "backends": {
+        "tensorrt": false,
+        "cuda": false,
+        "onnx": false
+      },
+      "license": "BSD-3-Clause (Xiph RNNoise; models by GregorR/rnnoise-models)",
+      "recommended_for": "RNNoise — somnolent-hogwash (gentle) - FFmpeg arnndn neural audio denoiser",
+      "notes": "The gentlest RNNoise model: removes steady hiss and background noise while keeping voices and music detail as intact as possible. Good default for video soundtracks. Runs inside FFmpeg's arnndn filter (CPU only, ~300 KB).",
+      "size_bytes": 297646
+    },
+    {
+      "name": "rnnoise_mp",
+      "task": "audio",
+      "version": "rnnoise-models 2018",
+      "urls": [
+        "https://raw.githubusercontent.com/GregorR/rnnoise-models/master/marathon-prescription-2018-08-29/mp.rnnn"
+      ],
+      "sha256": "4e84a448a4baf937992aaf4d10c8258007ec5d24219b6647dfd5fb4b563ad231",
+      "min_vram_gb": 0,
+      "backends": {
+        "tensorrt": false,
+        "cuda": false,
+        "onnx": false
+      },
+      "license": "BSD-3-Clause (Xiph RNNoise; models by GregorR/rnnoise-models)",
+      "recommended_for": "RNNoise — marathon-prescription (stronger) - FFmpeg arnndn neural audio denoiser",
+      "notes": "A stronger RNNoise model: more aggressive noise removal, may soften quiet consonants and reverb tails. Runs inside FFmpeg's arnndn filter (CPU only, ~300 KB).",
+      "size_bytes": 296861
     }
   ]
 }

@@ -201,6 +201,10 @@ the UI tooltips. Full audit with verification dates: [docs/licenses.md](licenses
 | SwinIR x4 | Apache-2.0 (JingyunLiang) | CUDA (ONNX/TRT fallback) | Swin transformer restoration; robust against ringing on compressed sources. |
 | VRT x4 / RVRT x4 | BSD-3 (JingyunLiang) | CUDA only | Temporal video-restoration transformers — run windowed over the clip (VRT window 6 frames overlap 2, RVRT 16/4); slow, clip-level temporal consistency. |
 | BasicVSR++ x4 | Apache-2.0 (OpenMMLab) | CUDA only | Recurrent video-restoration model, windowed (16 frames, overlap 4). |
+| RealBasicVSR x4 | Apache-2.0 (OpenMMLab) | CUDA only | Recurrent video restoration with an iterative image-cleaning module + BasicVSR propagation (SPyNet flow), windowed (16 frames, overlap 4); EMA weights loaded. Real-world degraded footage. |
+| NERVE x2 / x4 | Apache-2.0 (Phips/NERVE) | TRT + CUDA | Lightweight norm-free Conv-ReLU-Conv SR (0.7M / 1.8M params, ~7 MB weights); very fast, clean ONNX/TRT export. "OptiPulsar" in FFmpeg Forge. |
+| DAT x4 / DAT-2 x4 | Apache-2.0 (zhengchen1999/DAT) | CUDA fp32 (ONNX fp32) | Dual Aggregation Transformer (ICCV 2023) — strongest transformer detail; runs fp32 because the fp16 graph overflows to NaN. Input padded to multiples of 32. |
+| DAT-S x4 / DAT-light x4 | Apache-2.0 (zhengchen1999/DAT) | CUDA / TRT + CUDA | Smaller DAT variants: DAT-S (window 8×16, pad 16) and DAT-light (60 ch, 18 blocks, pixelshuffledirect) — fp16-safe. |
 | SeedVR2-3B *(experimental)* | Apache-2.0 (ByteDance) | CUDA only | One-step diffusion video restoration transformer — runs temporal clips through a Video-VAE + NaDiT denoise with wavelet color-fix blending onto the input frames. Highest quality/detail but heavy (~14 GB weights across 4 files, ≥12 GiB free VRAM; slowest of the lineup). See [docs/seedvr2.md](seedvr2.md) for how it works and its status. |
 
 **Frame interpolation**
@@ -239,6 +243,38 @@ For an input `myvideo.mp4` you get, next to the original:
 | `myvideo_report.json` / `.png` | Artifact report (machine-readable + image). |
 | `myvideo_depth.mp4` or `myvideo_depth/` | Depth map output, only when depth generation is enabled. |
 | `myvideo_3d.mp4` | 2D-to-3D stereoscopic output (SBS / Over-Under / anaglyph), only when stereoscopy is enabled. |
+
+## SDR to HDR10 and audio enhancement
+
+**SDR → HDR10** (Settings → Output → "Convert SDR to HDR10"): the final encode
+converts SDR BT.709 video to HDR10 — PQ / BT.2020 with SDR white at 203 nits and
+highlights expanded up to the chosen peak (600 / 1000 / 1500 / 2000 / 4000 nits).
+This is algorithmic inverse tone mapping done by FFmpeg (`zscale` + `lutyuv`), the
+same method FFmpeg Forge uses; there is no neural network in the loop (FFmpeg
+Forge's only HDR "model" is NVIDIA RTX TrueHDR, which the ffmpeg builds on this
+machine do not include). x265 writes the HDR10 static metadata (mastering display
++ MaxCLL/MaxFALL) and the stream is tagged bt2020 / smpte2084 / bt2020nc. Needs the
+H.265 10-bit codec.
+
+**Audio enhancement** (Settings → "Audio enhancement"): one FFmpeg filter pass on
+the audio track before the final mux:
+
+| Mode | What it does |
+|---|---|
+| Denoise (RNNoise neural) | `arnndn` with an RNNoise model (`rnnoise_sh` gentle, `rnnoise_mp` stronger) — removes steady hiss/background noise; `afftdn` (FFmpeg's own FFT denoiser) needs no model. |
+| 48 kHz bandwidth upsampling | `aresample` to 48 kHz with soxr + a gentle air shelf above 12 kHz. |
+| Denoise + 48 kHz | both of the above. |
+| Loudness normalize | EBU R128 `loudnorm` to -16 LUFS (streaming target). |
+
+"External audio file" replaces the video's own audio track with another file
+(audio or video); with enhancement enabled that file is processed instead. Output
+audio is AAC 256k in `.m4a` (MP4) or FLAC (MKV), stream-copied into the result.
+
+> **Not included: AudioSR and Demucs (music separation / AI upmix).** Both need
+> `torchaudio`, whose last release (2.11.1) has no build that loads against the
+> torch 2.12 that ships with this app (`libtorchaudio.pyd` fails to load), and
+> AudioSR also pins an old numpy/transformers and carries 6.2 GB of weights. The
+> audio pass above therefore uses FFmpeg-native processing only.
 
 ## Performance notes
 

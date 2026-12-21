@@ -30,6 +30,17 @@ class Settings:
     container: str = "mp4"  # mp4 | mkv
     audio_passthrough: bool = True
 
+    # SDR -> HDR10 (algorithmic inverse tone mapping, the FFmpeg Forge method:
+    # zscale PQ/BT.2020 + lutyuv highlight expansion + x265 HDR10 metadata).
+    hdr_enabled: bool = False
+    hdr_peak_nits: int = 1000  # 600 | 1000 | 1500 | 2000 | 4000
+
+    # Audio enhancement (FFmpeg filter pass on the audio track; aive/stages/audio)
+    audio_enhance_enabled: bool = False
+    audio_enhance_mode: str = "denoise"  # denoise | upsample48k | denoise_upsample48k | loudnorm
+    audio_denoise: str = "rnnoise_sh"  # rnnoise_sh | rnnoise_mp | afftdn
+    audio_source: str | None = None  # external audio file instead of the video's own track
+
     # Pipeline behavior
     scene_split: bool = True
     keep_workspace: bool = False  # keep FFV1 segment chunks after success

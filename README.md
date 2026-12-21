@@ -30,15 +30,17 @@ output on top.
 ## What's in the box (v1)
 
 - **Upscale**: ShuffleCUGAN x2, Fallin soft/strong, SPAN V2, Cyte V1, OpenProteus
-  Compact i2 (anime), Real-ESRGAN x4plus (live action), HAT x4 and SwinIR x4
-  (transformers) — TensorRT fp16 with PyTorch-CUDA fallback, automatic tiled mode
+  Compact i2 (anime), Real-ESRGAN x4plus (live action), NERVE x2/x4 (fast norm-free
+  CNN), HAT x4, SwinIR x4 and the DAT x4 family (DAT / DAT-2 / DAT-S / DAT-light,
+  transformer; DAT & DAT-2 run fp32 because their fp16 graph overflows) —
+  TensorRT fp16 with PyTorch-CUDA fallback, automatic tiled mode
   as a VRAM safety valve. Integer-power targets beyond a model's native scale
   (e.g. ×4 on an ×2 model) are reached by **cascading AI passes** — no plain
   resampling in between; a **second configurable pass** (model + scale) is
   selectable in Settings, and passes spool to disk + unload between stages so
   they never co-reside in VRAM.
-- **Temporal video-restoration SR** (clip models, CUDA): VRT x4, RVRT x4 and
-  BasicVSR++ x4 run windowed over the clip (linear overlap crossfade, 64-px
+- **Temporal video-restoration SR** (clip models, CUDA): VRT x4, RVRT x4,
+  BasicVSR++ x4 and RealBasicVSR x4 run windowed over the clip (linear overlap crossfade, 64-px
   aligned padding) — bounded memory, no per-clip full-length buffering.
 - **Experimental diffusion video upscaler**: SeedVR2-3B (ByteDance, Apache-2.0) —
   a one-step diffusion restoration transformer that runs the whole temporal clip
@@ -59,6 +61,13 @@ output on top.
 - **2D-to-3D stereoscopy** (with the depth pass): DIBR left/right views →
   Half/Full SBS, Half/Full Over-Under or Red-Cyan anaglyph (Dubois / half-colour),
   adjustable separation and convergence, Telea/edge-fill disocclusion inpainting.
+- **SDR → HDR10** (optional): algorithmic inverse tone mapping at the final encode
+  (FFmpeg `zscale` + `lutyuv`, the FFmpeg Forge method — no neural network),
+  peak 600–4000 nits, x265 HDR10 mastering-display + MaxCLL metadata.
+- **Audio enhancement** (optional): RNNoise neural denoise (FFmpeg `arnndn`) or
+  `afftdn`, 48 kHz soxr upsampling + air shelf, EBU R128 loudness — applied to the
+  video's own track or an external audio file. (AudioSR / Demucs are not included:
+  they need `torchaudio`, which has no build for torch 2.12.)
 - **Artifact QA** (the differentiator): detects flicker, ghosting, banding,
   halo/ringing, line-art drift, color drift and regression frames after the AI
   stages; applies targeted repairs (incl. SCUNet + deepDeband-f AI models),

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .ingest import find_ffmpeg, popen_hidden, probe, run_hidden
+from .ingest import find_ffmpeg, popen_hidden, probe_audio, run_hidden
 
 log = logging.getLogger(__name__)
 
@@ -16,6 +16,80 @@ class CodecPreset:
     X265_10BIT_ANIME = "x265-10bit-anime"  # default (design.md D4)
     NVENC_HEVC_10BIT = "nvenc-hevc-10bit"  # fast option
     H264 = "h264"
+
+
+# -- SDR -> HDR10 (inverse tone mapping) -------------------------------------
+# Algorithmic conversion, the same method FFmpeg Forge uses: zscale maps SDR
+# BT.709 to PQ BT.2020 with SDR white at 203 nits (ITU-R BT.2408), lutyuv expands
+# highlights on the PQ luma (linear below 60% of SDR white, smooth quadratic rise
+# to the chosen peak), then x265 writes HDR10 static metadata (mastering display
+# + MaxCLL/MaxFALL).  No neural network involved.
+HDR_PEAKS = (600, 1000, 1500, 2000, 4000)
+
+_HDR_M1 = 0.1593017578125
+_HDR_M2 = 78.84375
+_HDR_C1 = 0.8359375
+_HDR_C2 = 18.8515625
+_HDR_C3 = 18.6875
+
+
+def _hdr_num(v: float) -> str:
+    return f"{v:.10g}"
+
+
+def hdr_expansion_expr(peak: int) -> str:
+    """lutyuv expression: 16-bit PQ luma in -> highlight-expanded PQ luma out."""
+    k = 0.6
+    p = max(1.0, peak / 203.0)
+    return (
+        f"st(0,pow(val/65535,{_hdr_num(1 / _HDR_M2)}));"
+        f"st(1,10000*pow(max(ld(0)-{_hdr_num(_HDR_C1)},0)/({_hdr_num(_HDR_C2)}-{_hdr_num(_HDR_C3)}*ld(0)),{_hdr_num(1 / _HDR_M1)})/203);"
+        f"st(2,if(gt(ld(1),{_hdr_num(k)}),pow((min(ld(1),1)-{_hdr_num(k)})/{_hdr_num(1 - k)},2),0));"
+        f"st(3,ld(1)*(1+{_hdr_num(p - 1)}*ld(2))*203/10000);"
+        f"st(4,pow(ld(3),{_hdr_num(_HDR_M1)}));"
+        f"65535*pow(({_hdr_num(_HDR_C1)}+{_hdr_num(_HDR_C2)}*ld(4))/(1+{_hdr_num(_HDR_C3)}*ld(4)),{_hdr_num(_HDR_M2)})"
+    )
+
+
+def hdr_filter_chain(peak: int, rgb_input: bool = True) -> str:
+    """FFmpeg -vf chain: SDR BT.709 -> PQ BT.2020 10-bit with highlight expansion.
+
+    ``rgb_input`` selects the SDR RGB full-range input tags (the lossless FFV1
+    chunks and rgb24 pipe input are RGB); pass False for YUV limited-range video.
+    """
+    tags = (
+        "tin=iec61966-2-1:pin=bt709:min=bt709:rin=pc"
+        if rgb_input
+        else "tin=bt709:pin=bt709:min=bt709:rin=tv"
+    )
+    return (
+        f"zscale={tags}:t=smpte2084:p=bt2020:m=bt2020nc:r=pc:npl=203,"
+        f"format=yuv444p16le,lutyuv=y='{hdr_expansion_expr(peak)}',"
+        f"zscale=r=tv,format=yuv420p10le"
+    )
+
+
+def hdr_video_args(preset: str, crf: int, peak: int) -> list[str]:
+    """Encoder args for the HDR10 signal (10-bit, BT.2020 PQ tags, static metadata)."""
+    if preset == CodecPreset.H264:
+        raise ValueError("SDR -> HDR needs a 10-bit codec: use the H.265 10-bit preset.")
+    args = list(video_args(preset, crf))
+    fall = min(400, peak // 2)
+    if preset == CodecPreset.X265_10BIT_ANIME:
+        i = args.index("-x265-params")
+        args[i + 1] = (
+            args[i + 1]
+            + ":hdr10=1:repeat-headers=1:hdr10-opt=1"
+            + ":master-display=G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)"
+            + f"L({peak * 10000},50):max-cll={peak},{fall}"
+        )
+    args += [
+        "-color_primaries", "bt2020",
+        "-color_trc", "smpte2084",
+        "-colorspace", "bt2020nc",
+        "-color_range", "tv",
+    ]
+    return args
 
 
 def video_args(preset: str, crf: int) -> list[str]:
@@ -60,11 +134,15 @@ def encode_video(
     container: str = "mp4",
     audio_src: str | Path | None = None,
     pix_fmt_in: str = "rgb24",
+    hdr_peak: int | None = None,
 ) -> Path:
     """Encode an iterable of HxWx3 uint8 frames to `out_path`.
 
     If `audio_src` is given and contains audio streams, they are muxed with
     passthrough (stream copy). Returns the output path.
+
+    `hdr_peak` (nits) converts SDR -> HDR10 with that peak brightness (see
+    :func:`hdr_filter_chain`); None keeps SDR.
     """
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -75,14 +153,18 @@ def encode_video(
 
     audio_map: list[str] = []
     if audio_src is not None:
-        src_info = probe(audio_src)
-        if src_info.audio_streams:
+        streams = probe_audio(audio_src)
+        if streams:
             cmd += ["-i", str(audio_src)]
-            for a in src_info.audio_streams:
+            for a in streams:
                 audio_map += ["-map", f"1:{a['index']}"]
             audio_map += ["-c:a", "copy"]
 
-    cmd += ["-map", "0:v:0"] + audio_map + video_args(preset, crf)
+    if hdr_peak is not None:
+        cmd += ["-map", "0:v:0"] + audio_map + ["-vf", hdr_filter_chain(hdr_peak, rgb_input=True)]
+        cmd += hdr_video_args(preset, crf, hdr_peak)
+    else:
+        cmd += ["-map", "0:v:0"] + audio_map + video_args(preset, crf)
     if container == "mp4" and preset != CodecPreset.H264:
         # 10-bit HEVC in MP4 is fine on modern players; keep mp4 as requested.
         pass
@@ -120,20 +202,30 @@ def concat_encode(
     crf: int = 19,
     container: str = "mp4",
     audio_src: str | Path | None = None,
+    hdr_peak: int | None = None,
 ) -> Path:
-    """Assemble lossless segment chunks (concat demuxer list) into the final encode."""
+    """Assemble lossless segment chunks (concat demuxer list) into the final encode.
+
+    ``hdr_peak`` (nits) converts the SDR frames to HDR10 with that peak brightness
+    (see :func:`hdr_filter_chain`); None keeps SDR.  The lossless FFV1 chunks are
+    RGB full-range, hence the RGB input tags in the chain.
+    """
     cmd = [find_ffmpeg(), "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file)]
 
     audio_map: list[str] = []
     if audio_src is not None:
-        src_info = probe(audio_src)
-        if src_info.audio_streams:
+        streams = probe_audio(audio_src)
+        if streams:
             cmd += ["-i", str(audio_src)]
-            for a in src_info.audio_streams:
+            for a in streams:
                 audio_map += ["-map", f"1:{a['index']}"]
             audio_map += ["-c:a", "copy"]
 
-    cmd += ["-map", "0:v:0"] + audio_map + video_args(preset, crf) + [str(out_path)]
+    if hdr_peak is not None:
+        cmd += ["-map", "0:v:0"] + audio_map + ["-vf", hdr_filter_chain(hdr_peak, rgb_input=True)]
+        cmd += hdr_video_args(preset, crf, hdr_peak) + [str(out_path)]
+    else:
+        cmd += ["-map", "0:v:0"] + audio_map + video_args(preset, crf) + [str(out_path)]
 
     proc = run_hidden(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
