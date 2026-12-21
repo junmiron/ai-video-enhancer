@@ -191,7 +191,14 @@ class SRRunner:
         # (keyed by input hash, not builder code) are rebuilt.
         engine_path = cache_dir / f"{self.spec.name}_{key}_fp16_r{_ENGINE_REV}.engine"
 
+        build_key = (self.spec.name, self.engine_w, self.engine_h, self.precision)
         if not engine_path.exists():
+            if build_key in _FAILED_ENGINE_BUILDS:
+                log.warning(
+                    "TRT build for %s @ %dx%d already failed this run; using PyTorch-CUDA (no retry).",
+                    self.spec.name, self.engine_w, self.engine_h,
+                )
+                raise RuntimeError("TensorRT build already failed for this shape in this run")
             # Engine builds need VRAM headroom beyond inference (largest
             # intermediate tensor + workspace pool). When another process holds
             # most of the GPU, skip the doomed multi-minute build and let the
@@ -221,7 +228,15 @@ class SRRunner:
                 # rebuild attempt (~2 min) on every segment, since the engine is never cached.
                 log.warning("TRT build for %s failed (%s); retrying once.", self.spec.name, exc)
                 torch.cuda.empty_cache()
-                build_engine(onnx_path, engine_path, precision="fp16")
+                try:
+                    build_engine(onnx_path, engine_path, precision="fp16")
+                except Exception:
+                    _FAILED_ENGINE_BUILDS.add(build_key)
+                    log.warning(
+                        "TRT build for %s @ %dx%d will not be retried this run; PyTorch-CUDA covers it.",
+                        self.spec.name, self.engine_w, self.engine_h,
+                    )
+                    raise
         self._trt_runner = TrtRunner(engine_path)
         log.info("SR TRT runner ready (%s fp16, engine %dx%d)", self.spec.name, self.engine_w, self.engine_h)
 
@@ -355,6 +370,17 @@ class SRRunner:
             except Exception:
                 pass
         setattr(self, "_torch_model", None)
+
+
+#: (model, engine_w, engine_h, precision) builds that already failed in this process.
+#: Engines are only cached when they build, so without this a doomed build is retried
+#: on every segment (minutes each).
+_FAILED_ENGINE_BUILDS: set[tuple] = set()
+
+
+def _reset_failed_engine_builds() -> None:
+    """Clear the failed-build memory (tests / a new job in the same process)."""
+    _FAILED_ENGINE_BUILDS.clear()
 
 
 def _cascade_passes(native_scale: int, target_scale: int) -> int | None:
@@ -605,6 +631,8 @@ class UpscaleStage:
         from ...config import workspaces_dir
 
         ctl = getattr(ctx, "control", None)
+        # A new job: forget engine builds that failed in a previous job of this process.
+        _reset_failed_engine_builds()
         passes = self._get_configured_passes()
         spool_dir = workspaces_dir() / "spool"
         spools: list[FrameSpool] = []
