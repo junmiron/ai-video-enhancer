@@ -9,7 +9,7 @@ Pure data module: no Qt imports (usable from tests and the worker).
 """
 from __future__ import annotations
 
-PRESET_ORDER = ["anime", "live_action", "mixed", "fast_preview"]
+PRESET_ORDER = ["anime", "live_action", "mixed", "optimized", "fast_preview"]
 
 PRESETS: dict[str, dict] = {
     "anime": {
@@ -99,6 +99,47 @@ PRESETS: dict[str, dict] = {
             "crf": 19,
             "container": "mp4",
             "audio_passthrough": True,
+        },
+    },
+    "optimized": {
+        "label": "Optimized end-to-end",
+        "description": (
+            "Temporal-stability flow: gentle pre-clean (hqdn3d) at decode, temporally aware "
+            "SeedVR2 x2 as a single pass, Lanczos anchor blend, deflicker, interpolation after "
+            "the upscale, fine film grain and a high-bitrate H.265 10-bit encode. Individual "
+            "pieces stay editable (and can be used without the flow)."
+        ),
+        "fields": {
+            # Optimized flow: sr_first (FI after the upscale), preclean, anchor blend, deflicker, grain.
+            "optimized_flow": True,
+            "stage_order": "sr_first",
+            "fi_enabled": True,
+            "fi_model": "rife_425",
+            "fi_target_fps": 60.0,
+            "fi_multiplier": None,
+            "fi_dedup_threshold": 0.0,
+            # One 2x temporally-aware pass (SeedVR2) flickers less than chained 2x passes.
+            "sr_enabled": True,
+            "sr_model": "seedvr_anime",
+            "sr_scale": 2,
+            "sr_passes": [],
+            "qa_enabled": True,
+            "qa_mode": "auto",
+            "qa_ai_repairs": False,
+            "depth_enabled": False,
+            "depth_model": "limbo_v2",
+            "output_codec": "x265-10bit-anime",
+            "crf": 17,
+            "container": "mp4",
+            "audio_passthrough": True,
+            # Temporal-stability options (also available individually without the flow).
+            "preclean_enabled": True,
+            "preclean_strength": 1.0,
+            "sr_lanczos_blend": 0.20,
+            "deflicker_enabled": True,
+            "deflicker_size": 10,
+            "grain_enabled": True,
+            "grain_strength": 1.5,
         },
     },
     "fast_preview": {

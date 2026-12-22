@@ -203,6 +203,65 @@ class SettingsPage(QWidget):
         gl.addLayout(sdxl_r3)
         lay.addWidget(g)
 
+        # -- Temporal stability / optimized end-to-end flow --------------------
+        g, gl = _group("Temporal stability (optimized end-to-end flow)")
+        tf1 = QHBoxLayout()
+        self.opt_flow_cb = QCheckBox(
+            "Optimized end-to-end flow — sr_first, pre-clean (hqdn3d), Lanczos anchor blend, deflicker, grain"
+        )
+        self.opt_flow_cb.setToolTip(
+            "End-to-end temporal-stability flow: pre-clean denoise at decode, interpolation after the upscale, "
+            "the SR output blended 20% with a Lanczos anchor, deflicker + film grain on the final encode. "
+            "The pieces below stay individually switchable when this is off."
+        )
+        tf1.addWidget(self.opt_flow_cb)
+        tf1.addStretch(1)
+        gl.addLayout(tf1)
+
+        tf2 = QHBoxLayout()
+        self.preclean_cb = QCheckBox("Pre-clean temporal denoise (hqdn3d)")
+        tf2.addWidget(self.preclean_cb)
+        tf2.addWidget(QLabel("Strength:"))
+        self.preclean_strength_spin = QDoubleSpinBox()
+        self.preclean_strength_spin.setRange(0.25, 2.0)
+        self.preclean_strength_spin.setSingleStep(0.25)
+        self.preclean_strength_spin.setDecimals(2)
+        self.preclean_strength_spin.setValue(1.0)
+        tf2.addWidget(self.preclean_strength_spin)
+        tf2.addWidget(QLabel("Lanczos anchor blend:"))
+        self.lanczos_blend_spin = QDoubleSpinBox()
+        self.lanczos_blend_spin.setRange(0.0, 0.40)
+        self.lanczos_blend_spin.setSingleStep(0.05)
+        self.lanczos_blend_spin.setDecimals(2)
+        self.lanczos_blend_spin.setValue(0.0)
+        self.lanczos_blend_spin.setToolTip(
+            "Blend the upscaled frame with the plain Lanczos upscale of the source (0.20 = 20% anchor): "
+            "pulls static text/background back toward the faithful version while keeping the added detail"
+        )
+        tf2.addWidget(self.lanczos_blend_spin)
+        tf2.addStretch(1)
+        gl.addLayout(tf2)
+
+        tf3 = QHBoxLayout()
+        self.deflicker_cb = QCheckBox("Deflicker (final encode)")
+        tf3.addWidget(self.deflicker_cb)
+        tf3.addWidget(QLabel("Window:"))
+        self.deflicker_size_spin = QSpinBox()
+        self.deflicker_size_spin.setRange(2, 30)
+        self.deflicker_size_spin.setValue(10)
+        tf3.addWidget(self.deflicker_size_spin)
+        self.grain_cb = QCheckBox("Film grain (final encode)")
+        tf3.addWidget(self.grain_cb)
+        tf3.addWidget(QLabel("Strength %:"))
+        self.grain_strength_spin = QDoubleSpinBox()
+        self.grain_strength_spin.setRange(0.5, 5.0)
+        self.grain_strength_spin.setSingleStep(0.5)
+        self.grain_strength_spin.setValue(1.5)
+        tf3.addWidget(self.grain_strength_spin)
+        tf3.addStretch(1)
+        gl.addLayout(tf3)
+        lay.addWidget(g)
+
         # -- Frame interpolation ----------------------------------------------
         g, gl = _group("Frame interpolation")
         self.fi_cb = QCheckBox("Enable frame interpolation")
@@ -667,12 +726,14 @@ class SettingsPage(QWidget):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
         for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin,
                   self.sdxl_denoise_spin, self.sdxl_steps_spin, self.sdxl_cfg_spin, self.sdxl_overlap_spin,
-                  self.sdxl_seed_spin, self.ws_outpaint_seed_spin):
+                  self.sdxl_seed_spin, self.ws_outpaint_seed_spin, self.preclean_strength_spin,
+                  self.lanczos_blend_spin, self.deflicker_size_spin, self.grain_strength_spin):
             w.valueChanged.connect(self._on_change)
         for w in (
             self.sr_cb, self.sr_pass2_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
             self.ws_cb, self.depth_cb, self.stereo_cb, self.audio_cb, self.scene_cb, self.keep_cb,
             self.face_cb, self.hdr_cb, self.audio_enh_cb,
+            self.opt_flow_cb, self.preclean_cb, self.deflicker_cb, self.grain_cb,
         ):
             w.toggled.connect(self._on_change)
         for rb in (self.mode_auto, self.mode_detect, self.mode_manual):
@@ -689,6 +750,7 @@ class SettingsPage(QWidget):
         self.audio_browse_btn.clicked.connect(self._browse_audio_source)
         self.ws_outpaint_prompt_edit.textChanged.connect(lambda _t: self._on_change())
         self.sdxl_prompt_edit.textChanged.connect(lambda _t: self._on_change())
+        self.opt_flow_cb.toggled.connect(self._on_opt_flow_toggled)
         self.sdxl_negative_edit.textChanged.connect(lambda _t: self._on_change())
 
     # -- model combos ---------------------------------------------------------
@@ -899,6 +961,14 @@ class SettingsPage(QWidget):
             self._set_combo_by_data(self.sdxl_tile_combo, int(getattr(s, "sdxl_tile", 1024) or 1024))
             self.sdxl_overlap_spin.setValue(int(getattr(s, "sdxl_overlap", 128) or 128))
             self.sdxl_seed_spin.setValue(int(getattr(s, "sdxl_seed", 42) or 42))
+            self.opt_flow_cb.setChecked(bool(getattr(s, "optimized_flow", False)))
+            self.preclean_cb.setChecked(bool(getattr(s, "preclean_enabled", False)))
+            self.preclean_strength_spin.setValue(float(getattr(s, "preclean_strength", 1.0) or 1.0))
+            self.lanczos_blend_spin.setValue(float(getattr(s, "sr_lanczos_blend", 0.0) or 0.0))
+            self.deflicker_cb.setChecked(bool(getattr(s, "deflicker_enabled", False)))
+            self.deflicker_size_spin.setValue(int(getattr(s, "deflicker_size", 10) or 10))
+            self.grain_cb.setChecked(bool(getattr(s, "grain_enabled", False)))
+            self.grain_strength_spin.setValue(float(getattr(s, "grain_strength", 1.5) or 1.5))
 
             self.face_cb.setChecked(bool(getattr(s, "face_enabled", False)))
             # Unknown/removed model names (e.g. from an older settings file) fall back to the default.
@@ -1007,6 +1077,14 @@ class SettingsPage(QWidget):
             "sdxl_tile": int(self.sdxl_tile_combo.currentData() or 1024),
             "sdxl_overlap": int(self.sdxl_overlap_spin.value()),
             "sdxl_seed": int(self.sdxl_seed_spin.value()),
+            "optimized_flow": bool(self.opt_flow_cb.isChecked()),
+            "preclean_enabled": bool(self.preclean_cb.isChecked()),
+            "preclean_strength": float(self.preclean_strength_spin.value()),
+            "sr_lanczos_blend": float(self.lanczos_blend_spin.value()),
+            "deflicker_enabled": bool(self.deflicker_cb.isChecked()),
+            "deflicker_size": int(self.deflicker_size_spin.value()),
+            "grain_enabled": bool(self.grain_cb.isChecked()),
+            "grain_strength": float(self.grain_strength_spin.value()),
             "face_enabled": bool(self.face_cb.isChecked()),
             "face_model": self.face_model_combo.currentData(),
             "face_fidelity": float(self.face_fidelity_spin.value()),
@@ -1064,6 +1142,21 @@ class SettingsPage(QWidget):
     def _update_preset_desc(self) -> None:
         key = self.current_preset_key()
         self.preset_desc.setText(PRESETS.get(key, {}).get("description", ""))
+
+    def _on_opt_flow_toggled(self, checked: bool) -> None:
+        """Ticking the optimized flow mirrors its pieces in the controls (still editable)."""
+        if self._loading:
+            return
+        if checked:
+            self.preclean_cb.setChecked(True)
+            self.deflicker_cb.setChecked(True)
+            self.grain_cb.setChecked(True)
+            if self.lanczos_blend_spin.value() <= 0.0:
+                self.lanczos_blend_spin.setValue(0.20)
+            orders = [self.order_combo.itemData(i) for i in range(self.order_combo.count())]
+            if "sr_first" in orders:
+                self.order_combo.setCurrentIndex(orders.index("sr_first"))
+        self._on_change()
 
     def _sync_manual(self) -> None:
         manual = self.mode_manual.isChecked()

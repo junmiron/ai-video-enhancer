@@ -71,6 +71,15 @@ class PipelineConfig:
     sr_model: str = "shufflecugan_x2"  # registry name (task=sr)
     sr_scale: int | None = None  # target output scale; None -> model's native scale
     sr_passes: list = field(default_factory=list)  # list of {"model": str, "scale": int} for staged multi-pass SR
+    # Temporal stability / optimized end-to-end flow
+    optimized_flow: bool = False
+    preclean_enabled: bool = False
+    preclean_strength: float = 1.0
+    deflicker_enabled: bool = False
+    deflicker_size: int = 10
+    sr_lanczos_blend: float = 0.0
+    grain_enabled: bool = False
+    grain_strength: float = 1.5
     # SDXL "HiRes Fix" detail pass (tiled img2img at low denoise)
     sdxl_prompt: str = ""
     sdxl_negative: str = ""
@@ -167,6 +176,14 @@ class PipelineConfig:
             sdxl_tile=int(getattr(s, "sdxl_tile", 1024) or 1024),
             sdxl_overlap=int(getattr(s, "sdxl_overlap", 128) or 128),
             sdxl_seed=int(getattr(s, "sdxl_seed", 42) or 42),
+            optimized_flow=bool(getattr(s, "optimized_flow", False)),
+            preclean_enabled=bool(getattr(s, "preclean_enabled", False)),
+            preclean_strength=float(getattr(s, "preclean_strength", 1.0) or 1.0),
+            deflicker_enabled=bool(getattr(s, "deflicker_enabled", False)),
+            deflicker_size=int(getattr(s, "deflicker_size", 10) or 10),
+            sr_lanczos_blend=float(getattr(s, "sr_lanczos_blend", 0.0) or 0.0),
+            grain_enabled=bool(getattr(s, "grain_enabled", False)),
+            grain_strength=float(getattr(s, "grain_strength", 1.5) or 1.5),
             sr_enabled=s.sr_enabled,
             sr_model=s.sr_model,
             sr_scale=s.sr_scale,
@@ -246,6 +263,7 @@ class PipelineConfig:
             scale=self.sr_scale,
             passes=passes,
             backend=self.inference_backend,
+            lanczos_blend=self.effective_lanczos_blend(),
             sdxl_prompt=self.sdxl_prompt,
             sdxl_negative=self.sdxl_negative,
             sdxl_denoise=self.sdxl_denoise,
@@ -344,10 +362,43 @@ class PipelineConfig:
         "hdr_enabled", "hdr_peak_nits",
         "audio_enhance_enabled", "audio_enhance_mode", "audio_denoise", "audio_source",
         "audio_sr_model", "audio_sr_steps", "audio_separator",
+        "deflicker_enabled", "deflicker_size", "grain_enabled", "grain_strength",
         "depth_enabled", "depth_model", "depth_output", "depth_quality",
         "depth_window", "depth_post_upscale",
         "stereo_enabled", "stereo_format", "stereo_separation", "stereo_convergence", "stereo_inpaint",
     })
+
+    # -- temporal-stability helpers (optimized end-to-end flow) ----------------------
+
+    def effective_stage_order(self) -> str:
+        """Stage order actually used: the optimized flow always interpolates AFTER the upscale."""
+        return "sr_first" if self.optimized_flow else self.stage_order
+
+    def effective_preclean_filter(self) -> str | None:
+        """FFmpeg decode filter for the pre-clean temporal denoise (hqdn3d), or None."""
+        if not (self.optimized_flow or self.preclean_enabled):
+            return None
+        s = max(0.25, min(4.0, float(self.preclean_strength or 1.0)))
+        return f"hqdn3d={1.5 * s:.2f}:{1.5 * s:.2f}:{6.0 * s:.2f}:{6.0 * s:.2f}"
+
+    def effective_lanczos_blend(self) -> float:
+        """Lanczos anchor blend for the upscale stage (0 = off, 0.20 in the optimized flow)."""
+        b = float(self.sr_lanczos_blend or 0.0)
+        if b <= 0.0 and self.optimized_flow:
+            b = 0.20
+        return max(0.0, min(0.45, b))
+
+    def effective_post_filters(self) -> str:
+        """FFmpeg -vf chain for the final encode: deflicker and/or film grain."""
+        parts: list[str] = []
+        if self.optimized_flow or self.deflicker_enabled:
+            size = max(2, min(129, int(self.deflicker_size or 10)))
+            parts.append(f"deflicker=mode=am:size={size}")
+        if self.optimized_flow or self.grain_enabled:
+            alls = max(0.0, min(20.0, float(self.grain_strength or 1.5))) * 10.0
+            if alls >= 1.0:
+                parts.append(f"noise=alls={alls:.0f}:allf=t+u")
+        return ",".join(parts)
 
     def content_fingerprint(self) -> str:
         """Stable hash of every setting that affects lossless chunk content.
@@ -446,6 +497,9 @@ def build_stage_chain(cfg: PipelineConfig) -> list[Stage]:
     """
     if cfg.stage_order not in ("fi_first", "sr_first"):
         raise ValueError(f"Unknown stage order: {cfg.stage_order!r} (expected 'fi_first' or 'sr_first')")
+    order = cfg.effective_stage_order()
+    if order != cfg.stage_order:
+        log.info("Optimized flow: stage order %s -> %s (interpolation runs after the upscale)", cfg.stage_order, order)
 
     ws_cfg = cfg.widescreen_config()
     fi_cfg = cfg.interpolate_config()
@@ -473,7 +527,7 @@ def build_stage_chain(cfg: PipelineConfig) -> list[Stage]:
 
         return UpscaleStage(sr_cfg)
 
-    first, second = (_fi(), _sr()) if cfg.stage_order == "fi_first" else (_sr(), _fi())
+    first, second = (_fi(), _sr()) if order == "fi_first" else (_sr(), _fi())
     for st in (first, second):
         if st is not None:
             stages.append(st)
@@ -648,6 +702,9 @@ def run_pipeline(
     total_frames = sum(seg_out_counts)
     frames_done_global = 0
 
+    preclean_vf = cfg.effective_preclean_filter()
+    if preclean_vf:
+        log.info("Optimized flow / pre-clean: decode filter %s", preclean_vf)
     spools: list[FrameSpool] = []  # per-segment intermediate-stage frame spools
     try:
         # Last stage whose generator was fully consumed. Persists ACROSS segments so that
@@ -665,7 +722,9 @@ def run_pipeline(
             _emit(StageStarted(stage="process", total_frames=seg_out_counts[seg.index]))
             log.info("Segment %d/%d frames [%d:%d]", seg.index + 1, len(segments), seg.start_frame, seg.end_frame)
 
-            raw = decode_frames(input_path, start_frame=seg.start_frame, count=seg.frame_count)
+            raw = decode_frames(
+                input_path, start_frame=seg.start_frame, count=seg.frame_count, vf=preclean_vf,
+            )
             ctx = StageContext(
                 info.width, info.height, info.fps, seg.index, seg.start_frame, seg.end_frame,
                 input_path=input_path,
@@ -790,6 +849,7 @@ def run_pipeline(
             container=cfg.container,
             audio_src=audio_src,
             hdr_peak=hdr_peak,
+            vf_extra=cfg.effective_post_filters(),
         )
         _emit(StageFinished(stage="encode", elapsed_s=time.time() - t_final))
 

@@ -186,6 +186,32 @@ Convert non-widescreen content (typically 4:3 with aspect ratio ~1.333, or 1:1, 
    - Generation canvas: `widescreen_outpaint_resolution` = `auto` (≈1 MP preset per aspect: 16:9 1280x704, 21:9 1536x640, 4:3 1280x960, 1:1 1024x1024, 9:16 704x1280 — all multiples of 64) or an explicit preset. Optional `widescreen_outpaint_prompt` (empty → neutral continuation prompt; WanGP requires a non-empty prompt) and `widescreen_outpaint_seed` (42). All three are PipelineConfig fields and part of the content fingerprint.
    - **Measured on the RTX 5090 (32 GB), 1280x704, 8 steps, 25/49-frame clips**: WanGP profile 1 (model resident) peaks at **22.5–23.2 GiB VRAM** (~55 s per window); profile 4 (blocks streamed from CPU RAM) peaks at **6.7 GiB** (~4x slower). Without the LTX engine installed the mode raises a `setup_engines.py ltx` hint instead of silently falling back.
 
+### 3.3 Optimized End-to-End Flow (temporal stability)
+
+`PipelineConfig.optimized_flow` (Settings group *Temporal stability*) layers a
+temporal-stability chain over the existing independent stages — the manual stages
+and toggles stay unchanged:
+
+- **Stage order**: `effective_stage_order()` returns `sr_first` while the flow is on
+  (interpolation runs after the upscale).
+- **Pre-clean**: `effective_preclean_filter()` → `hqdn3d=<ls>:<cs>:<lt>:<ct>` with
+  `ls = cs = 1.5·s`, `lt = ct = 6·s` (`preclean_strength` s, clamped 0.25..4), applied
+  as a `-vf` chain in `decode_frames(..., vf=...)` (composed with the frame-select
+  filter via `decode_filter()`).
+- **Lanczos anchor blend**: `effective_lanczos_blend()` (0.20 in the flow, else
+  `sr_lanczos_blend`, clamped 0..0.45) → `UpscaleConfig.lanczos_blend`; the upscale
+  stage blends every frame-model output and SeedVR2 clip output with
+  `cv2.resize(src, out, LANCZOS4)` (`_blend_lanczos`).
+- **Deflicker + film grain**: `effective_post_filters()` → `deflicker=mode=am:size=N`
+  and `noise=alls=<10·grain_strength>:allf=t+u`, appended as `vf_extra` to the final
+  `concat_encode` (after the HDR chain when HDR is on). Encode-only: excluded from
+  `content_fingerprint`; preclean and the anchor blend are included.
+- **Preset** `optimized` (*Optimized end-to-end*): `optimized_flow=True`,
+  `stage_order=sr_first`, SeedVR2 x2 single pass (`sr_passes=[]`), RIFE 4.25 → 60 fps,
+  QA auto without AI repairs, H.265 10-bit anime CRF 17, preclean 1.0, anchor 0.20,
+  deflicker 10, grain 1.5. Each piece is also available alone (`preclean_enabled`,
+  `deflicker_enabled`, `grain_enabled`, `sr_lanczos_blend`) with the flow off.
+
 ---
 
 ## Spec 4: 2D-to-3D Conversion with Depth Anything V3 Local

@@ -206,17 +206,30 @@ def _decode_cleanup(proc, stream_completed: bool) -> int:
     return rc
 
 
+def decode_filter(start_frame: int = 0, vf: str | None = None) -> str | None:
+    """FFmpeg -vf chain for decode_frames: frame selection and/or extra filters."""
+    parts: list[str] = []
+    if start_frame > 0:
+        # Frame-accurate selection by frame index (robust for CFR content).
+        parts.append(f"select='gte(n\\,{start_frame})'")
+    if vf:
+        parts.append(vf)
+    return ",".join(parts) or None
+
+
 def decode_frames(
     path: str | Path,
     start_frame: int = 0,
     count: int | None = None,
     pix_fmt: str = "rgb24",
     hwaccel: bool = False,
+    vf: str | None = None,
 ):
     """Yield frames as numpy uint8 arrays (H x W x C) from an FFmpeg decode pipe.
 
     `count=None` decodes to end of stream. Uses rawvideo over stdout so no
-    intermediate files are written.
+    intermediate files are written.  ``vf`` appends an FFmpeg video filter
+    (e.g. the optimized flow's ``hqdn3d`` pre-clean) to the decode chain.
     """
     path = str(path)
     info = probe(path)
@@ -227,9 +240,9 @@ def decode_frames(
     if hwaccel:
         cmd += ["-hwaccel", "cuda"]
     cmd += ["-i", path]
-    if start_frame > 0:
-        # Frame-accurate selection by frame index (robust for CFR content).
-        cmd += ["-vf", f"select='gte(n\\,{start_frame})'"]
+    chain = decode_filter(start_frame, vf)
+    if chain:
+        cmd += ["-vf", chain]
     if count is not None:
         cmd += ["-frames:v", str(count)]
     if start_frame > 0 or count is not None:

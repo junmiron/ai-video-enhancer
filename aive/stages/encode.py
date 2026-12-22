@@ -135,6 +135,7 @@ def encode_video(
     audio_src: str | Path | None = None,
     pix_fmt_in: str = "rgb24",
     hdr_peak: int | None = None,
+    vf_extra: str = "",
 ) -> Path:
     """Encode an iterable of HxWx3 uint8 frames to `out_path`.
 
@@ -161,10 +162,14 @@ def encode_video(
             audio_map += ["-c:a", "copy"]
 
     if hdr_peak is not None:
-        cmd += ["-map", "0:v:0"] + audio_map + ["-vf", hdr_filter_chain(hdr_peak, rgb_input=True)]
+        vf = hdr_filter_chain(hdr_peak, rgb_input=True) + (f",{vf_extra}" if vf_extra else "")
+        cmd += ["-map", "0:v:0"] + audio_map + ["-vf", vf]
         cmd += hdr_video_args(preset, crf, hdr_peak)
     else:
-        cmd += ["-map", "0:v:0"] + audio_map + video_args(preset, crf)
+        cmd += ["-map", "0:v:0"] + audio_map
+        if vf_extra:
+            cmd += ["-vf", vf_extra]
+        cmd += video_args(preset, crf)
     if container == "mp4" and preset != CodecPreset.H264:
         # 10-bit HEVC in MP4 is fine on modern players; keep mp4 as requested.
         pass
@@ -203,12 +208,14 @@ def concat_encode(
     container: str = "mp4",
     audio_src: str | Path | None = None,
     hdr_peak: int | None = None,
+    vf_extra: str = "",
 ) -> Path:
     """Assemble lossless segment chunks (concat demuxer list) into the final encode.
 
     ``hdr_peak`` (nits) converts the SDR frames to HDR10 with that peak brightness
     (see :func:`hdr_filter_chain`); None keeps SDR.  The lossless FFV1 chunks are
-    RGB full-range, hence the RGB input tags in the chain.
+    RGB full-range, hence the RGB input tags in the chain.  ``vf_extra`` appends
+    final-look filters (the optimized flow's deflicker / film grain).
     """
     cmd = [find_ffmpeg(), "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file)]
 
@@ -222,10 +229,14 @@ def concat_encode(
             audio_map += ["-c:a", "copy"]
 
     if hdr_peak is not None:
-        cmd += ["-map", "0:v:0"] + audio_map + ["-vf", hdr_filter_chain(hdr_peak, rgb_input=True)]
+        vf = hdr_filter_chain(hdr_peak, rgb_input=True) + (f",{vf_extra}" if vf_extra else "")
+        cmd += ["-map", "0:v:0"] + audio_map + ["-vf", vf]
         cmd += hdr_video_args(preset, crf, hdr_peak) + [str(out_path)]
     else:
-        cmd += ["-map", "0:v:0"] + audio_map + video_args(preset, crf) + [str(out_path)]
+        cmd += ["-map", "0:v:0"] + audio_map
+        if vf_extra:
+            cmd += ["-vf", vf_extra]
+        cmd += video_args(preset, crf) + [str(out_path)]
 
     proc = run_hidden(cmd, capture_output=True, text=True)
     if proc.returncode != 0:

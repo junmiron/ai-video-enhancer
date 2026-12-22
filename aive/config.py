@@ -63,6 +63,15 @@ class Settings:
     sr_model: str = "shufflecugan_x2"  # registry name (task=sr)
     sr_scale: int | None = None  # target output scale; None -> model's native scale
     sr_passes: list = field(default_factory=list)  # list of {"model": str, "scale": int} for staged multi-pass SR
+    # Temporal stability / optimized end-to-end flow (preclean -> temporal SR -> anchor blend -> FI -> deflicker/grain)
+    optimized_flow: bool = False  # end-to-end optimized flow: sr_first + preclean + anchor blend + deflicker + grain
+    preclean_enabled: bool = False  # FFmpeg hqdn3d temporal+spatial denoise at decode (before any upscale)
+    preclean_strength: float = 1.0  # 0.25 gentle .. 2.0 stronger (scales hqdn3d)
+    deflicker_enabled: bool = False  # FFmpeg deflicker on the final encode
+    deflicker_size: int = 10  # deflicker window in frames (2..129)
+    sr_lanczos_blend: float = 0.0  # 0..0.4: blend the SR output with the Lanczos-upscaled input (anchor static elements)
+    grain_enabled: bool = False  # FFmpeg noise film grain at the final encode (masks residual micro-flicker)
+    grain_strength: float = 1.5  # percent luminance grain (FFmpeg noise alls = strength * 10)
     # SDXL "HiRes Fix" detail pass (tiled img2img at low denoise)
     sdxl_prompt: str = ""
     sdxl_negative: str = ""

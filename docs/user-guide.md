@@ -64,7 +64,42 @@ the settings panel, and your tweaks survive switching presets for unrelated grou
 | **Anime** (default) | ShuffleCUGAN x2 | RIFE 4.25 → 60 fps, light de-duplication of held frames | auto + AI repairs | H.265 10-bit anime profile, CRF 19 | Interpolate-first (fast, TAS-proven order). Depth model when enabled: Limbo v2 |
 | **Live Action** | Real-ESRGAN x4plus (x2) | RIFE 4.25 → 60 fps, no de-duplication | auto + AI repairs | H.265 10-bit anime profile, CRF 19 | Upscale-first: RIFE runs at target resolution for best motion fidelity (slower). Depth model when enabled: Depth-Anything V2 Small |
 | **Mixed / Unknown** | Real-ESRGAN x4plus (x2) | RIFE 4.25 ×2 multiplier | auto + AI repairs | H.265 10-bit anime profile, CRF 19 | Safe defaults when content type is unclear |
+| **Optimized end-to-end** | SeedVR2 x2 (single pass) | RIFE 4.25 → 60 fps, after the upscale | auto (no AI repairs) | H.265 10-bit anime profile, CRF 17 | Temporal-stability flow: pre-clean hqdn3d, Lanczos anchor blend 0.20, deflicker, film grain 1.5% (see below) |
 | **Fast Preview** | ShuffleCUGAN x2 | off | detect-only (report, no repairs) | NVENC H.265 10-bit, CRF 23 | Quick test run before committing to a long job |
+
+## Optimized end-to-end flow (temporal stability)
+
+Per-frame upscalers can hallucinate slightly different fine detail from frame to
+frame (hair, foliage, skin pores, grain) — visible as temporal flicker. The
+**Optimized end-to-end** preset (and the *Temporal stability* settings group) runs
+the stabilising chain, and every piece is also available on its own:
+
+1. **Pre-clean** (`hqdn3d` at decode, before any upscale) — gentle spatial+temporal
+   denoise so compression shimmer and mild noise are not amplified by the upscaler.
+   Strength 1.0 = `hqdn3d=1.5:1.5:6:6`; 0.5 is subtler, 2.0 stronger.
+2. **Temporal upscale, one pass** — SeedVR2 x2 looks at neighbouring frames; one
+   2× pass flickers less than chaining two aggressive 2× passes.
+3. **Lanczos anchor blend** — the upscaled frame is blended with the plain Lanczos
+   upscale of the source (0.20 = 20% anchor) so static text/geometry stays put.
+4. **Interpolation after the upscale** — with the optimized flow the stage order is
+   always *Upscale → Interpolate* (RIFE then sees the final frames).
+5. **Deflicker + film grain on the final encode** — FFmpeg `deflicker` smooths
+   residual luminance pulsing; 1–2% fine grain (`noise=alls=15:allf=t+u` at 1.5%)
+   masks remaining micro-flicker. Encode at high bitrate (H.265 10-bit, CRF 17).
+
+Settings → **Temporal stability (optimized end-to-end flow)**:
+
+- **Optimized end-to-end flow** — master switch: forces *Upscale → Interpolate* and
+  enables pre-clean, the 0.20 anchor blend, deflicker and grain. Ticking it mirrors
+  those controls; unticking leaves them as they are, so you can keep tuning pieces.
+- **Pre-clean temporal denoise (hqdn3d)** + Strength, **Lanczos anchor blend**
+  (0–0.40), **Deflicker** + Window (2–30 frames), **Film grain** + Strength %
+  (0.5–5.0) — each independently usable with the flow off.
+
+The preset also sets the recommended model/encode choices (SeedVR2 x2, RIFE to
+60 fps, AI repairs off, H.265 10-bit CRF 17) — change any of them freely; the flow
+still applies. Pre-clean and the anchor blend change the chunk content (they
+invalidate a resumed job when changed); deflicker and grain are final-look only.
 
 ## Settings reference
 

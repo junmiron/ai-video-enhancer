@@ -62,6 +62,10 @@ output on top.
 - **Face restoration** (optional): YuNet detection + FFHQ alignment, then
   **CodeFormer** (default, S-Lab licence ⚠️) or **GFPGAN v1.4** — restoration
   strength slider (1.0 = full model output), official checkpoints loaded strictly.
+- **Optimized end-to-end flow** (preset + *Temporal stability* group): pre-clean
+  `hqdn3d` at decode, temporally aware SeedVR2 x2 single pass, Lanczos anchor blend,
+  interpolation after the upscale, FFmpeg deflicker + film grain on the final
+  encode — every piece is also available on its own.
 - **Widescreen expansion** (4:3 / 1:1 / vertical → 16:9 or 21:9): smart anamorphic
   (exact 1:1 centre plateau, geometry-capped, smooth edge stretch), ambient
   outfill (blurred dimmed wings), mirror outfill (reflected wings, feathered seam) or

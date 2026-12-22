@@ -77,6 +77,9 @@ class UpscaleConfig:
     scale: int | None = None  # target output scale; None -> the model's native scale
     passes: list[SRPassConfig] = field(default_factory=list)  # staged multi-pass sequence
     backend: str = "auto"  # auto | tensorrt | cuda | onnx
+    # temporal-stability anchor: blend the SR output with the Lanczos upscale of the input
+    # (0 = off; the optimized flow uses 0.20). Applies to the frame and clip model paths.
+    lanczos_blend: float = 0.0
     # SDXL "HiRes Fix" detail pass (tiled img2img at low denoise, Ultimate SD Upscale style)
     sdxl_prompt: str = ""
     sdxl_negative: str = ""
@@ -416,6 +419,22 @@ def _cascade_passes(native_scale: int, target_scale: int) -> int | None:
     return n if t == 1 else None
 
 
+def _blend_lanczos(src: np.ndarray, out: np.ndarray, blend: float) -> np.ndarray:
+    """Blend the SR output with the plain Lanczos upscale of the source frame.
+
+    The temporal-stability "anchor": static elements (text, background geometry)
+    are pulled back toward the faithful Lanczos version while the SR output keeps
+    its added detail (0 = pure SR, 1 = pure Lanczos; the optimized flow uses 0.20).
+    """
+    import cv2
+
+    oh, ow = out.shape[:2]
+    lanc = cv2.resize(src, (ow, oh), interpolation=cv2.INTER_LANCZOS4)
+    b = float(blend)
+    mixed = out.astype(np.float32) * (1.0 - b) + lanc.astype(np.float32) * b
+    return np.clip(mixed + 0.5, 0.0, 255.0).astype(np.uint8)
+
+
 class UpscaleStage:
     """Pipeline stage: frames at source resolution -> AI-upscaled frames."""
 
@@ -471,12 +490,15 @@ class UpscaleStage:
             buf.append(frame)
         out_frames = runner(buf)
         need_resize = (runner.out_h, runner.out_w) != (out_h, out_w)
-        for f in out_frames:
+        blend = max(0.0, min(0.45, float(getattr(self.cfg, "lanczos_blend", 0.0) or 0.0)))
+        for i, f in enumerate(out_frames):
             check_control(ctl)
             if need_resize:
                 import cv2
 
                 f = cv2.resize(f, (out_w, out_h), interpolation=cv2.INTER_LANCZOS4)
+            if blend > 0.0 and i < len(buf):
+                f = _blend_lanczos(buf[i], f, blend)
             yield f
 
     def _run_windowed_clip(
@@ -720,8 +742,10 @@ class UpscaleStage:
             cw *= native_scale
             ch *= native_scale
 
+        blend = max(0.0, min(0.45, float(getattr(self.cfg, "lanczos_blend", 0.0) or 0.0)))
         for frame in frames:
             check_control(ctl)
+            src = frame
             up = frame
             for runner in runners:
                 up = runner(up)
@@ -729,6 +753,8 @@ class UpscaleStage:
                 import cv2
 
                 up = cv2.resize(up, (out_w, out_h), interpolation=cv2.INTER_LANCZOS4)
+            if blend > 0.0:
+                up = _blend_lanczos(src, up, blend)
             yield up
 
     def process(self, frames: Iterator[np.ndarray], ctx) -> Iterator[np.ndarray]:
