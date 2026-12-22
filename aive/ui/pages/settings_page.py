@@ -450,12 +450,14 @@ class SettingsPage(QWidget):
         gl.addLayout(face_r2)
 
         face_r3 = QHBoxLayout()
-        self.face_temporal_cb = QCheckBox("Temporal-stable face workflow")
+        self.face_temporal_cb = QCheckBox("Temporal-stable face workflow (needs AI face restoration above)")
         self.face_temporal_cb.setToolTip(
-            "Track each face across frames: temporal pre-clean of the aligned crop, restore, "
-            "anchor blend toward the un-restored crop and temporal smoothing of the result "
-            "(motion-adaptive). Off = classic per-frame restore. Also enabled by the "
-            "optimized end-to-end flow."
+            "Only applies when 'Enable AI face restoration' is ticked (greyed out otherwise).\n"
+            "Tick both: each face is tracked across frames - temporal pre-clean of the aligned crop, "
+            "restore, anchor blend toward the un-restored crop, temporal smoothing of the result "
+            "(motion-adaptive).\n"
+            "Tick only 'Enable AI face restoration': classic per-frame restore (can flicker).\n"
+            "Also switched on by the optimized end-to-end flow."
         )
         face_r3.addWidget(self.face_temporal_cb)
         face_r3.addWidget(QLabel("Smooth:"))
@@ -786,6 +788,7 @@ class SettingsPage(QWidget):
         self.sdxl_prompt_edit.textChanged.connect(lambda _t: self._on_change())
         self.opt_flow_cb.toggled.connect(self._on_opt_flow_toggled)
         self.sdxl_negative_edit.textChanged.connect(lambda _t: self._on_change())
+        self._sync_face_state()
 
     # -- model combos ---------------------------------------------------------
 
@@ -1044,6 +1047,7 @@ class SettingsPage(QWidget):
             self._sync_quality()
         finally:
             self._loading = False
+        self._sync_face_state()
         self._update_estimate()
 
     def collect(self) -> dict:
@@ -1209,10 +1213,17 @@ class SettingsPage(QWidget):
         for cb in self._manual_checks.values():
             cb.setEnabled(manual)
 
+    def _sync_face_state(self) -> None:
+        """The temporal face workflow only applies when AI face restoration is enabled."""
+        on = self.face_cb.isChecked()
+        for w in (self.face_temporal_cb, self.face_smooth_spin, self.face_anchor_spin, self.face_preclean_spin):
+            w.setEnabled(on)
+
     def _on_change(self) -> None:
         if self._loading:
             return
         self._sync_manual()
+        self._sync_face_state()
         self._update_estimate()
         self.settings_changed.emit()
 

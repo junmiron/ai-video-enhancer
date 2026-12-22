@@ -162,6 +162,12 @@ def test_ui_face_temporal_controls(qapp):
 
     page = SettingsPage()
     assert page.face_temporal_cb.isChecked() is False
+    # the temporal controls are only usable while AI face restoration is enabled
+    assert page.face_temporal_cb.isEnabled() is False and page.face_smooth_spin.isEnabled() is False
+    page.face_cb.setChecked(True)
+    assert page.face_temporal_cb.isEnabled() is True and page.face_smooth_spin.isEnabled() is True
+    page.face_cb.setChecked(False)
+    assert page.face_temporal_cb.isEnabled() is False
     # the optimized flow mirrors the face temporal switch
     page.opt_flow_cb.setChecked(True)
     assert page.face_temporal_cb.isChecked() is True
