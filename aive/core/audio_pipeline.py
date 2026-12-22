@@ -63,6 +63,8 @@ def run_audio_pipeline(
                 enabled=True, mode=cfg.audio_enhance_mode, denoise=cfg.audio_denoise,
                 source=None, sr_model=cfg.audio_sr_model, sr_steps=cfg.audio_sr_steps,
                 separator=cfg.audio_separator,
+                overtone_variant=getattr(cfg, "audio_overtone_variant", "base"),
+                overtone_steps=getattr(cfg, "audio_overtone_steps", 2),
             )
             enhanced = enhance_audio(input_path, work / "audio_enhanced", acfg, container="mkv")
             if enhanced is not None:

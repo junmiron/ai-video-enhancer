@@ -55,7 +55,7 @@ def test_home_tabs_and_template_cards(home):
     assert home._template_buttons == {}
     assert home.templates_wrap.isVisibleTo(home) is False and home.tpl_head.isVisibleTo(home) is False
     assert home.audio_panel.isVisibleTo(home) and not home.extras_box.isVisibleTo(home)
-    assert home.audio_full_mode_combo.count() == 6
+    assert home.audio_full_mode_combo.count() == 7
     assert home.audio_denoise_combo.count() == 3 and home.audio_separator_combo.count() == 5
     assert home.audio_sr_model_combo.count() == 3 and home.audio_sr_steps_combo.count() == 4
     assert home.audio_fmt_combo.count() == 5

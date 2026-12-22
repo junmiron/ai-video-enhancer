@@ -65,6 +65,7 @@ _AUDIO_MODES = (
     ("Upsample 48 kHz", "upsample48k"),
     ("Loudness (loudnorm)", "loudnorm"),
     ("AudioSR (stems)", "separate_sr_remix"),
+    ("Overtone restore (48 kHz)", "overtone"),
 )
 #: Full audio mode list for the Audio tab (same values/labels as the Advanced page).
 _AUDIO_FULL_MODES = (
@@ -74,6 +75,7 @@ _AUDIO_FULL_MODES = (
     ("Loudness normalize (EBU R128, -16 LUFS)", "loudnorm"),
     ("Separate stems + AudioSR → remix (stereo, 48 kHz)", "separate_sr_remix"),
     ("Separate stems + AudioSR → multichannel (8ch 7.1, 48 kHz)", "separate_sr_multichannel"),
+    ("Overtone — 48 kHz stereo bandwidth extension (codec restoration)", "overtone"),
 )
 _AUDIO_OUT_FORMATS = ("m4a", "flac", "wav", "mp3", "opus")
 _IMAGE_OUT_FORMATS = ("png", "jpeg", "webp")
@@ -367,6 +369,23 @@ class HomePage(QWidget):
         self.audio_sr_steps_combo.setToolTip("AudioSR DDIM steps (more = slower, slightly better).")
         self._compact_combo(self.audio_sr_steps_combo, 5)
         ap.addWidget(self.audio_sr_steps_combo, 4, 3)
+        ap.addWidget(QLabel("Overtone:"), 5, 0)
+        self.audio_overtone_variant_combo = QComboBox()
+        self.audio_overtone_variant_combo.addItem("base — 30.8M, best quality", "base")
+        self.audio_overtone_variant_combo.addItem("small — 18.7M, faster", "small")
+        self.audio_overtone_variant_combo.setToolTip(
+            "Overtone checkpoint for the 'overtone' mode: restores compressed or band-limited stereo audio "
+            "to 48 kHz in 2 flow-matching steps (mrfakename/overtone, Apache-2.0; experimental release)."
+        )
+        self._compact_combo(self.audio_overtone_variant_combo, 12)
+        ap.addWidget(self.audio_overtone_variant_combo, 5, 1)
+        ap.addWidget(QLabel("Steps:"), 5, 2)
+        self.audio_overtone_steps_combo = QComboBox()
+        for _st in (1, 2, 4, 8):
+            self.audio_overtone_steps_combo.addItem(str(_st), _st)
+        self.audio_overtone_steps_combo.setToolTip("Overtone flow-matching steps (2 = the model's default).")
+        self._compact_combo(self.audio_overtone_steps_combo, 5)
+        ap.addWidget(self.audio_overtone_steps_combo, 5, 3)
         ap.setColumnStretch(1, 1)
         ap.setColumnStretch(3, 1)
         lay.addWidget(self.audio_panel)
@@ -444,7 +463,8 @@ class HomePage(QWidget):
         self.image_quality_spin.valueChanged.connect(self._on_extra_toggled)
         self.audio_enh_cb.toggled.connect(self._on_audio_panel_changed)
         for _cb in (self.audio_full_mode_combo, self.audio_denoise_combo, self.audio_separator_combo,
-                    self.audio_sr_model_combo, self.audio_sr_steps_combo, self.audio_fmt_combo):
+                    self.audio_sr_model_combo, self.audio_sr_steps_combo, self.audio_fmt_combo,
+                    self.audio_overtone_variant_combo, self.audio_overtone_steps_combo):
             _cb.currentIndexChanged.connect(self._on_audio_panel_changed)
 
         self._on_tab_changed(0)
@@ -545,6 +565,8 @@ class HomePage(QWidget):
             self._set_combo_data(self.audio_separator_combo, getattr(settings, "audio_separator", "demucs"))
             self._set_combo_data(self.audio_sr_model_combo, getattr(settings, "audio_sr_model", "basic"))
             self._set_combo_data(self.audio_sr_steps_combo, int(getattr(settings, "audio_sr_steps", 50) or 50))
+            self._set_combo_data(self.audio_overtone_variant_combo, getattr(settings, "audio_overtone_variant", "base"))
+            self._set_combo_data(self.audio_overtone_steps_combo, int(getattr(settings, "audio_overtone_steps", 2) or 2))
             self.widescreen_cb.setChecked(bool(getattr(settings, "widescreen_enabled", False)))
             self.stereo_cb.setChecked(bool(getattr(settings, "stereo_enabled", False)))
             self.depth_cb.setChecked(bool(getattr(settings, "depth_enabled", False)))
@@ -586,6 +608,8 @@ class HomePage(QWidget):
             "audio_separator": str(self.audio_separator_combo.currentData() or "demucs"),
             "audio_sr_model": str(self.audio_sr_model_combo.currentData() or "basic"),
             "audio_sr_steps": int(self.audio_sr_steps_combo.currentData() or 50),
+            "audio_overtone_variant": str(self.audio_overtone_variant_combo.currentData() or "base"),
+            "audio_overtone_steps": int(self.audio_overtone_steps_combo.currentData() or 2),
             "widescreen_enabled": bool(self.widescreen_cb.isChecked()),
             "stereo_enabled": bool(self.stereo_cb.isChecked()),
             "depth_enabled": bool(self.depth_cb.isChecked()),
@@ -609,6 +633,9 @@ class HomePage(QWidget):
         self.audio_separator_combo.setEnabled(sep)
         self.audio_sr_model_combo.setEnabled(sep)
         self.audio_sr_steps_combo.setEnabled(sep)
+        ovt = on and mode == "overtone"
+        self.audio_overtone_variant_combo.setEnabled(ovt)
+        self.audio_overtone_steps_combo.setEnabled(ovt)
 
     def _on_extra_toggled(self, *_args) -> None:
         if self._loading:

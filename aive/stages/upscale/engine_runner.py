@@ -72,6 +72,7 @@ ENGINE_VENV: dict[str, str] = {
     "kandinsky_imagesr": "kandinsky",
     "ltx": "ltx",
     "audio": "audio",
+    "overtone": "overtone",
     "sdxl": "diffusion",
 }
 
@@ -120,6 +121,7 @@ def engine_app_dir(engine: str) -> Path:
         "kandinsky_imagesr": apps / "kandinsky",
         "ltx": apps / "wangp",
         "audio": apps / "audio",
+        "overtone": apps / "overtone",
         "sdxl": apps / "diffusion",
     }[engine]
 

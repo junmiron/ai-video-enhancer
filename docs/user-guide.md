@@ -351,8 +351,9 @@ the audio track before the final mux:
 | Loudness normalize | EBU R128 `loudnorm` to -16 LUFS (streaming target). |
 | Separate stems + AudioSR → remix (stereo) | **Audio engine**: Demucs `htdemucs` separates vocals / drums / bass / other, AudioSR super-resolves every stem to 48 kHz, stems summed back to stereo. |
 | Separate stems + AudioSR → multichannel (8ch 7.1) | **Audio engine**: same separation + AudioSR, stems written as channel pairs in 7.1 order (FL/FR vocals, FC/LFE drums, BL/BR bass, SL/SR other). |
+| Overtone — 48 kHz stereo bandwidth extension | **Audio engine**: restores compressed or band-limited stereo audio (low-bitrate MP3/AAC/Vorbis/Opus, low-passed tracks) to full 48 kHz stereo in 2 flow-matching steps (cubic-compressed Mid/Side STFT, no neural vocoder). |
 
-The last two modes run in their own venv (`engines/venv_audio`, Python 3.11 with
+The stem-separation modes run in their own venv (`engines/venv_audio`, Python 3.11 with
 torchaudio 2.10 and AudioSR's pinned numpy/transformers) — install once with
 `python engines/setup_engines.py audio` (about 5 GB venv + 2 × 6.2 GB AudioSR
 weights + 2 GB DeFormer checkpoints). **Separator** picks the stem separator:
@@ -366,6 +367,18 @@ weights are CC-BY-NC 4.0 (non-commercial).** "AudioSR model" picks `basic`
 (music / general), `speech` (voice only) or `none` (separate + 48 kHz resample
 only); "Steps" is the AudioSR DDIM step count (25 fast … 200 slow; 50 default).
 The separated stems are kept in the job store under `audio_enhanced_engine/stems/`.
+
+**Overtone** (`mrfakename/overtone`, Apache-2.0, experimental) is a separate
+audio engine with its own small venv: `python engines/setup_engines.py overtone`
+(py3.12 + torch 2.10, ~100 MB checkpoints — 61.6 MB base / 37.4 MB small). It
+restores the whole stereo track to 48 kHz bandwidth (codec / low-pass restoration),
+not stems: `base` (30.8M params, best quality, default) or `small` (18.7M, faster),
+and **Steps** 1 / 2 / 4 / 8 (2 = the model's default). It is the right choice for
+a low-bitrate 22 kHz MP3 or a muffled recording where you want the highs back
+without stem separation; output is always stereo 48 kHz (encoded to the job's
+container like the other engine modes). Works on the Audio tab as well: pick
+*Overtone — 48 kHz stereo bandwidth extension* in the Mode combo (Overtone variant
+and Steps appear below).
 
 "External audio file" replaces the video's own audio track with another file
 (audio or video); with enhancement enabled that file is processed instead. Output

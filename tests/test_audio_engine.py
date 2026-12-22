@@ -26,15 +26,20 @@ def _tone(path: Path, seconds: float = 1.0, channels: int = 2) -> Path:
 
 
 def test_audio_engine_modes_registered():
-    assert "separate_sr_remix" in MODES and "separate_sr_multichannel" in MODES
-    assert ea.ENGINE_AUDIO_MODES == ("separate_sr_remix", "separate_sr_multichannel")
+    assert "separate_sr_remix" in MODES and "separate_sr_multichannel" in MODES and "overtone" in MODES
+    assert ea.ENGINE_AUDIO_MODES == ("separate_sr_remix", "separate_sr_multichannel", "overtone")
     assert ea.AUDIOSR_MODELS == ("basic", "speech", "none")
     assert ea.STEMS == ("vocals", "drums", "bass", "other")
+    assert ea.OVERTONE_VARIANTS == ("base", "small") and ea.OVERTONE_STEPS == (1, 2, 4, 8)
     cfg = AudioConfig(enabled=True, mode="separate_sr_remix")
     assert cfg.sr_model == "basic" and cfg.sr_steps == 50 and cfg.stems == ea.STEMS
+    ocfg = AudioConfig(enabled=True, mode="overtone")
+    assert ocfg.overtone_variant == "base" and ocfg.overtone_steps == 2
     # the FFmpeg chain builder must not accept engine modes (they never use -af)
     with pytest.raises(ValueError):
         audio_filter_chain(cfg)
+    with pytest.raises(ValueError):
+        audio_filter_chain(ocfg)
 
 
 def test_audio_engine_not_installed_reports_setup_command(tmp_path, monkeypatch):
@@ -226,3 +231,175 @@ def test_separate_and_enhance_passes_separator_args(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="setup_engines.py audio"):
         ea.separate_and_enhance(src, tmp_path / "enhanced3", cfg, container="mp4")
     assert not seen
+
+
+def _load_overtone_helper():
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "engines" / "helpers" / "engine_overtone.py"
+    spec = importlib.util.spec_from_file_location("engine_overtone_helper", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_overtone_not_installed_hint_and_manifest(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIVE_ENGINES_DIR", str(tmp_path / "nope"))
+    assert ea.overtone_installed() is False
+    assert "setup_engines.py overtone" in ea.overtone_hint()
+    for name in ("overtone_base", "overtone_small"):
+        info = get_model(name, task="audio")
+        assert info.kind == "engine" and "Apache-2.0" in info.license
+        assert cached_weights_path(info) is None
+        with pytest.raises(DownloadError, match="setup_engines.py overtone"):
+            download_model(info)
+    with pytest.raises(RuntimeError, match="setup_engines.py overtone"):
+        ea.separate_and_enhance(_tone(tmp_path / "a.wav"), tmp_path / "out", AudioConfig(mode="overtone"))
+
+
+def test_overtone_restore_builds_command(tmp_path, monkeypatch):
+    import io as _io
+
+    seen = {}
+
+    class _FakeProc:
+        def __init__(self, cmd):
+            self.cmd = cmd
+            self.stdout = _io.StringIO("PROGRESS 0.5 enhancing\nPROGRESS 1.0 done\n")
+
+        def wait(self):
+            return 0
+
+    def fake_popen(cmd, **kwargs):
+        seen["cmd"] = list(cmd)
+        seen["env"] = kwargs.get("env") or {}
+        out = Path(cmd[cmd.index("--out") + 1])
+        out.write_bytes(b"")
+        return _FakeProc(cmd)
+
+    monkeypatch.setattr(ea, "overtone_installed", lambda: True)
+    monkeypatch.setattr(ea, "popen_hidden", fake_popen)
+    monkeypatch.setattr(ea, "_encode", lambda wav, out_base, container, channels: Path(str(out_base) + ".m4a"))
+
+    src = _tone(tmp_path / "in.wav")
+    cfg = AudioConfig(enabled=True, mode="overtone", overtone_variant="small", overtone_steps=4)
+    out = ea.separate_and_enhance(src, tmp_path / "ovt", cfg, container="mp4")
+    assert out is not None and str(out).endswith(".m4a")
+    cmd = seen["cmd"]
+    assert "venv_overtone" in cmd[0] and cmd[2].endswith("engine_overtone.py")
+    assert cmd[cmd.index("--in") + 1] == str(src)
+    assert cmd[cmd.index("--out") + 1].endswith("overtone.wav")
+    assert cmd[cmd.index("--variant") + 1] == "small"
+    assert cmd[cmd.index("--steps") + 1] == "4"
+    assert cmd[cmd.index("--overtone-dir") + 1].endswith("overtone")
+    assert "--fp16" in cmd  # cuda device in a CUDA build; harmless when cpu (no fp16 flag below)
+    assert "--device" in cmd
+
+    # default variant/steps; out-of-list steps snap to the nearest allowed value
+    cfg2 = AudioConfig(enabled=True, mode="overtone", overtone_steps=100)
+    ea.separate_and_enhance(src, tmp_path / "ovt2", cfg2, container="mkv")
+    cmd = seen["cmd"]
+    assert cmd[cmd.index("--variant") + 1] == "base" and cmd[cmd.index("--steps") + 1] == "8"
+
+    # invalid variant -> ValueError, engine not started
+    seen.clear()
+    with pytest.raises(ValueError, match="Overtone variant"):
+        ea.overtone_restore(src, tmp_path / "ovt3", AudioConfig(mode="overtone", overtone_variant="huge"))
+    assert not seen
+
+
+def test_overtone_helper_module():
+    helper = _load_overtone_helper()
+    assert set(helper.OVERTONE_FILES) == {"base", "small"}
+    assert helper.OVERTONE_FILES["base"] == ("overtone-base.safetensors", "overtone-base.json")
+    assert helper.OVERTONE_FILES["small"] == ("overtone-small.safetensors", "overtone-small.json")
+    assert helper.SR_OUT == 48000
+    a = helper.parse_args(["--in", "x.mp3", "--out", "y.wav"])
+    assert a.variant == "base" and a.steps == 2 and a.fp16 is False and a.seed == 42
+    a = helper.parse_args(["--in", "x.mp3", "--out", "y.wav", "--variant", "small", "--steps", "4", "--fp16"])
+    assert a.variant == "small" and a.steps == 4 and a.fp16 is True
+
+
+def test_overtone_settings_flow_and_ui(qapp):
+    from aive.config import DEFAULTS, Settings
+    from aive.core.orchestrator import PipelineConfig
+    from aive.ui.pages.settings_page import SettingsPage
+
+    assert DEFAULTS["audio_overtone_variant"] == "base" and DEFAULTS["audio_overtone_steps"] == 2
+    s = Settings(audio_enhance_enabled=True, audio_enhance_mode="overtone",
+                 audio_overtone_variant="small", audio_overtone_steps=4)
+    pc = PipelineConfig.from_settings(s)
+    assert pc.audio_enhance_mode == "overtone"
+    assert pc.audio_overtone_variant == "small" and pc.audio_overtone_steps == 4
+    # encode-only audio settings never change the content fingerprint
+    base = PipelineConfig.from_settings(Settings()).content_fingerprint()
+    assert PipelineConfig.from_settings(s).content_fingerprint() == base
+
+    page = SettingsPage()
+    modes = [page.audio_mode_combo.itemData(i) for i in range(page.audio_mode_combo.count())]
+    assert modes[-1] == "overtone"
+    variants = [page.audio_overtone_variant_combo.itemData(i) for i in range(page.audio_overtone_variant_combo.count())]
+    steps = [page.audio_overtone_steps_combo.itemData(i) for i in range(page.audio_overtone_steps_combo.count())]
+    assert variants == ["base", "small"] and steps == [1, 2, 4, 8]
+    page.load(s)
+    assert page.audio_mode_combo.currentData() == "overtone"
+    assert page.audio_overtone_variant_combo.currentData() == "small"
+    assert page.audio_overtone_steps_combo.currentData() == 4
+    data = page.collect()
+    assert data["audio_enhance_mode"] == "overtone"
+    assert data["audio_overtone_variant"] == "small" and data["audio_overtone_steps"] == 4
+    page.deleteLater()
+
+
+def test_overtone_audio_tab_panel(qapp):
+    from aive.config import Settings
+    from aive.ui.pages.home_page import HomePage
+
+    home = HomePage()
+    home.show_tab("audio")
+    modes = [home.audio_full_mode_combo.itemData(i) for i in range(home.audio_full_mode_combo.count())]
+    assert "overtone" in modes
+    home.load(Settings(audio_enhance_enabled=True, audio_enhance_mode="denoise_upsample48k"))
+    assert home.audio_overtone_variant_combo.isEnabled() is False  # gated by the mode
+    home.audio_full_mode_combo.setCurrentIndex(modes.index("overtone"))
+    assert home.audio_overtone_variant_combo.isEnabled() and home.audio_overtone_steps_combo.isEnabled()
+    assert home.audio_denoise_combo.isEnabled() is False and home.audio_separator_combo.isEnabled() is False
+    home.audio_overtone_variant_combo.setCurrentIndex(home.audio_overtone_variant_combo.findData("small"))
+    home.audio_overtone_steps_combo.setCurrentIndex(home.audio_overtone_steps_combo.findData(4))
+    data = home.collect()
+    assert data["audio_enhance_mode"] == "overtone"
+    assert data["audio_overtone_variant"] == "small" and data["audio_overtone_steps"] == 4
+    home.load(Settings(audio_enhance_enabled=True, audio_enhance_mode="overtone",
+                       audio_overtone_variant="small", audio_overtone_steps=8))
+    assert home.audio_overtone_variant_combo.currentData() == "small"
+    assert home.audio_overtone_steps_combo.currentData() == 8
+    home.deleteLater()
+
+
+def test_overtone_audio_only_pipeline_passes_fields(tmp_path, monkeypatch):
+    """Audio-only job (Audio tab) with mode 'overtone' passes variant/steps through to the engine."""
+    import shutil
+
+    import aive.stages.audio.enhance as enh
+    from aive.core.audio_pipeline import run_audio_pipeline
+    from aive.core.orchestrator import PipelineConfig
+
+    seen = {}
+
+    def fake_enhance(source, out_base, cfg, container="mp4"):
+        seen.update(mode=cfg.mode, variant=cfg.overtone_variant, steps=cfg.overtone_steps, container=container)
+        out = Path(out_base).with_suffix(".wav")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, out)  # a real wav so the final encode works
+        return out
+
+    monkeypatch.setattr(enh, "enhance_audio", fake_enhance)
+    src = _tone(tmp_path / "in.wav")
+    cfg = PipelineConfig(audio_enhance_enabled=True, audio_enhance_mode="overtone",
+                         audio_overtone_variant="small", audio_overtone_steps=4,
+                         audio_output_format="flac")
+    out = tmp_path / "result.flac"
+    res = run_audio_pipeline("j1", src, out, cfg)
+    assert seen == dict(mode="overtone", variant="small", steps=4, container="mkv")
+    assert out.exists() and res["output_path"] == str(out)
+    assert probe_audio(out)[0]["codec_name"] == "flac"

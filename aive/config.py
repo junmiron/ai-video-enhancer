@@ -47,6 +47,8 @@ class Settings:
     audio_sr_model: str = "basic"  # AudioSR checkpoint for the separate_sr_* modes: basic | speech | none
     audio_sr_steps: int = 50  # AudioSR DDIM steps
     audio_separator: str = "demucs"  # demucs | deformer_m | deformer_s | deformer_paper | deformer_paper_adv
+    audio_overtone_variant: str = "base"  # overtone mode: base | small
+    audio_overtone_steps: int = 2  # overtone mode: flow-matching steps (2 = default)
 
     # Pipeline behavior
     scene_split: bool = True

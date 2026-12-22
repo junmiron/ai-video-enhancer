@@ -58,6 +58,8 @@ class PipelineConfig:
     audio_sr_model: str = "basic"  # AudioSR checkpoint for separate_sr_* modes
     audio_sr_steps: int = 50  # AudioSR DDIM steps
     audio_separator: str = "demucs"  # demucs | deformer_m | deformer_s | deformer_paper | deformer_paper_adv
+    audio_overtone_variant: str = "base"  # overtone mode: base | small
+    audio_overtone_steps: int = 2  # overtone mode: flow-matching steps
     keep_workspace: bool = False
     # Stage order (design.md §3.1): fi_first (TAS-proven, fast) | sr_first (max motion detail).
     stage_order: str = "fi_first"
@@ -174,6 +176,8 @@ class PipelineConfig:
             audio_sr_model=getattr(s, "audio_sr_model", "basic"),
             audio_sr_steps=int(getattr(s, "audio_sr_steps", 50) or 50),
             audio_separator=getattr(s, "audio_separator", "demucs"),
+            audio_overtone_variant=getattr(s, "audio_overtone_variant", "base"),
+            audio_overtone_steps=int(getattr(s, "audio_overtone_steps", 2) or 2),
             keep_workspace=s.keep_workspace,
             stage_order=s.stage_order,
             fi_enabled=s.fi_enabled,
@@ -395,7 +399,7 @@ class PipelineConfig:
         "audio_output_format", "image_output_format", "image_quality",
         "hdr_enabled", "hdr_peak_nits",
         "audio_enhance_enabled", "audio_enhance_mode", "audio_denoise", "audio_source",
-        "audio_sr_model", "audio_sr_steps", "audio_separator",
+        "audio_sr_model", "audio_sr_steps", "audio_separator", "audio_overtone_variant", "audio_overtone_steps",
         "deflicker_enabled", "deflicker_size", "grain_enabled", "grain_strength",
         "depth_enabled", "depth_model", "depth_output", "depth_quality",
         "depth_window", "depth_post_upscale",
@@ -875,6 +879,7 @@ def run_pipeline(
                 enabled=True, mode=cfg.audio_enhance_mode, denoise=cfg.audio_denoise,
                 source=cfg.audio_source, sr_model=cfg.audio_sr_model, sr_steps=cfg.audio_sr_steps,
                 separator=cfg.audio_separator,
+                overtone_variant=cfg.audio_overtone_variant, overtone_steps=cfg.audio_overtone_steps,
             )
             try:
                 enhanced = enhance_audio(

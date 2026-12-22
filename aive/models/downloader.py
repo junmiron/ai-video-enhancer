@@ -180,6 +180,10 @@ def download_model(
             raise DownloadError(engine_hint(info.name))
         from ..stages.audio.engine_audio import audio_engine_hint
 
+        if info.name.startswith("overtone"):
+            from ..stages.audio.engine_audio import overtone_hint
+
+            raise DownloadError(overtone_hint())
         raise DownloadError(audio_engine_hint())
 
     if not info.urls and not info.bundled and not info.files:

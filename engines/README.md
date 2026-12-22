@@ -13,6 +13,7 @@ as child processes started by `aive/stages/upscale/engine_runner.py`.
 | `kandinsky_imagesr_x2`, `kandinsky_imagesr_x4` | Kandinsky ImageSR 2.0 Flash (one-step per-frame image SR) | same `venv_kandinsky` (`kandinsky-image-sr` 1.2) | `apps/kandinsky/hf` (+4.3 GB) | MIT (FLUX.1-schnell VAE: Apache-2.0) |
 | `sdxl_hires_x2`, `sdxl_hires_x4` | SDXL "HiRes Fix" detail pass: Lanczos xN + tiled SDXL img2img at low denoise (`engine_stream.py --engine sdxl`) | `venv_diffusion` (py3.12, torch 2.10 cu128, diffusers 0.35.2, transformers 4.57.6, accelerate) | `apps/diffusion/sdxl-base` (SDXL base 1.0 fp16, ~7 GB) | CreativeML OpenRAIL++-M (SDXL base 1.0) |
 | `ltx25_x2`; widescreen `ltx_outpaint` | LTX-2.5 upscale via WanGP; widescreen generative outpainting with the In-Outpainting IC-LoRA (`ltx-2.3-22b-ic-lora-in-outpainting-0.9.safetensors`, 1.31 GB in `apps/wangp/loras/ltx2/`) | `venv_ltx` (py3.11, torch 2.10 cu130) | `apps/wangp` (models download on first use) | WanGP / LTX-2 Community licences |
+| audio mode `overtone` (`overtone_base`, `overtone_small`) | Overtone (mrfakename/overtone): 48 kHz stereo bandwidth extension / codec restoration, 2 flow-matching steps (`engine_overtone.py`) | `venv_overtone` (py3.12, torch 2.10 cu128, overtone 0.1) | `apps/overtone` (overtone-base 61.6 MB + overtone-small 37.4 MB) | Apache-2.0 |
 | audio modes `separate_sr_remix` / `separate_sr_multichannel` | Separator: Demucs 4.1 `htdemucs` (4 stems) **or** DeFormer 1.0 (`deformer_m.pt` default; `deformer_s`, `deformer_paper`, `deformer_paper_adv`) — 12 stems folded into the same 4 groups; + AudioSR 0.0.7 (`audiosr_basic`, `audiosr_speech`) | `venv_audio` (py3.11, torch 2.10 cu128 + torchaudio 2.10, numpy 1.23.5, transformers 4.30.2) | `apps/audio/hf` (2 × 6.2 GB AudioSR) + `apps/audio/deformer` (4 checkpoints, 2.0 GB; sha256-checked) + Demucs `htdemucs` on first run | MIT (AudioSR, Demucs); **DeFormer weights CC-BY-NC 4.0 (non-commercial)** |
 
 One venv per engine on purpose: RelayVSR pins `diffusers==0.37.1`, VOSR pins
@@ -107,6 +108,14 @@ the helper scripts always run from the app's own `engines/helpers/`.)
   remix and multichannel outputs; all 12 individual stems are written to
   `stems/deformer/<name>.wav` under the job store. The weights are **CC-BY-NC 4.0
   (non-commercial)** — check that before using the output commercially.
+- **Overtone** (mrfakename/overtone, Apache-2.0, experimental) restores compressed or
+  band-limited stereo audio to 48 kHz in 2 flow-matching steps (no vocoder). It declares
+  `numpy>=1.24` while AudioSR pins `numpy<=1.23.5`, so it gets its own venv
+  (`venv_overtone`, Python 3.12) instead of `venv_audio`; the helper reads the checkpoint
+  pair from `apps/overtone` with `Overtone.from_local`, decodes via FFmpeg to 48 kHz float32
+  stereo and writes a 48 kHz WAV (the app encodes AAC/FLAC). `audio_overtone_variant`
+  (base|small) and `audio_overtone_steps` (1/2/4/8) tune it; install with
+  `python engines/setup_engines.py overtone` (~100 MB weights, no gated repo).
 - Hugging Face downloads use plain HTTPS (`HF_HUB_DISABLE_XET=1` in the installer):
   the xet backend stalled on the 6 GB AudioSR checkpoint.
 

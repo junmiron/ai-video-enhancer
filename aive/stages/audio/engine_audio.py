@@ -32,8 +32,15 @@ from ..upscale.engine_runner import _engine_env, _helper, engine_python, engines
 
 log = logging.getLogger(__name__)
 
-#: Audio modes handled by the engine (Demucs + AudioSR).
-ENGINE_AUDIO_MODES = ("separate_sr_remix", "separate_sr_multichannel")
+#: Audio modes handled by the engine (Demucs + AudioSR, Overtone bandwidth extension).
+ENGINE_AUDIO_MODES = ("separate_sr_remix", "separate_sr_multichannel", "overtone")
+#: Overtone (mrfakename/overtone) checkpoints: 48 kHz stereo bandwidth extension.
+OVERTONE_VARIANTS = ("base", "small")
+DEFAULT_OVERTONE_VARIANT = "base"
+#: Overtone checkpoint folder under engines/apps.
+OVERTONE_DIRNAME = "overtone"
+#: Allowed Overtone flow-matching steps (2 = the model's default).
+OVERTONE_STEPS = (1, 2, 4, 8)
 #: AudioSR checkpoint choice (``none`` = separate + 48 kHz resample only).
 AUDIOSR_MODELS = ("basic", "speech", "none")
 #: Demucs stems (htdemucs order).
@@ -86,6 +93,24 @@ def deformer_hint() -> str:
     )
 
 
+def overtone_installed() -> bool:
+    """True when engines/venv_overtone has the overtone package and a checkpoint is present."""
+    python = engine_python("overtone")
+    if not python.exists():
+        return False
+    sp = python.parent.parent / "Lib" / "site-packages"
+    app = engines_dir() / "apps" / OVERTONE_DIRNAME
+    has_ckpt = any((app / f"overtone-{v}.safetensors").exists() for v in OVERTONE_VARIANTS)
+    return (sp / "overtone").exists() and has_ckpt
+
+
+def overtone_hint() -> str:
+    return (
+        "Overtone is not installed. Run: python engines/setup_engines.py overtone "
+        "(creates engines/venv_overtone and downloads the ~100 MB checkpoints)"
+    )
+
+
 def _device() -> str:
     try:
         import torch
@@ -115,6 +140,99 @@ def _encode(wav: Path, out_base: Path, container: str, channels: int) -> Path:
     return out
 
 
+def _run_helper(cmd: list[str], env: dict, cwd: str, wav: Path, label: str) -> None:
+    """Run an audio engine helper, streaming its PROGRESS lines to the app log.
+
+    Raises RuntimeError when the helper exits non-zero or produced no WAV.
+    """
+    log.info("%s: %s", label, " ".join(str(c) for c in cmd))
+    proc = popen_hidden(
+        cmd, cwd=str(cwd), env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+    )
+    tail: collections.deque[str] = collections.deque(maxlen=40)
+    last_pct = -1
+    assert proc.stdout is not None
+    try:
+        for line in iter(proc.stdout.readline, ""):
+            line = line.rstrip()
+            if not line:
+                continue
+            tail.append(line)
+            if line.startswith("PROGRESS "):
+                try:
+                    pct = int(float(line.split()[1]) * 100)
+                except Exception:
+                    pct = -1
+                if pct >= last_pct + 5:
+                    last_pct = pct
+                    log.info("Audio engine %d%%: %s", pct, " ".join(line.split()[2:]))
+            else:
+                log.debug("[audio] %s", line)
+        rc = proc.wait()
+    finally:
+        try:
+            proc.stdout.close()
+        except Exception:
+            pass
+    if rc != 0 or not wav.exists():
+        raise RuntimeError(f"Audio engine failed (rc={rc}): {' | '.join(list(tail)[-8:])}")
+
+
+def overtone_restore(
+    source: str | Path,
+    out_base: str | Path,
+    cfg,
+    container: str = "mp4",
+) -> Path | None:
+    """Run Overtone (48 kHz stereo bandwidth extension) on ``source``'s audio.
+
+    ``cfg.mode`` is ``"overtone"``; ``cfg.overtone_variant`` (base|small) and
+    ``cfg.overtone_steps`` (default 2) tune the flow-matching run.  Returns the
+    encoded stereo 48 kHz file, or ``None`` when ``source`` has no audio stream.
+    """
+    streams = probe_audio(source)
+    if not streams:
+        log.info("Overtone: %s has no audio stream; skipping.", source)
+        return None
+    if not overtone_installed():
+        raise RuntimeError(overtone_hint())
+    variant = getattr(cfg, "overtone_variant", None) or DEFAULT_OVERTONE_VARIANT
+    if variant not in OVERTONE_VARIANTS:
+        raise ValueError(f"Unknown Overtone variant {variant!r} (expected one of {OVERTONE_VARIANTS})")
+    steps = int(getattr(cfg, "overtone_steps", 2) or 2)
+    if steps not in OVERTONE_STEPS:
+        steps = min(OVERTONE_STEPS, key=lambda s: abs(s - steps))
+    out_base = Path(out_base)
+    work = out_base.parent / (out_base.name + "_overtone")
+    work.mkdir(parents=True, exist_ok=True)
+    wav = work / "overtone.wav"
+    wav.unlink(missing_ok=True)
+
+    helper = _helper("engine_overtone.py")
+    app_dir = engines_dir() / "apps" / OVERTONE_DIRNAME
+    app_dir.mkdir(parents=True, exist_ok=True)
+    env = _engine_env("overtone")
+    device = _device()
+    cmd = [
+        str(engine_python("overtone")), "-u", str(helper),
+        "--in", str(source), "--out", str(wav),
+        "--variant", variant,
+        "--steps", str(steps),
+        "--device", device,
+        "--overtone-dir", str(app_dir),
+    ]
+    if device == "cuda":
+        cmd.append("--fp16")
+    _run_helper(
+        cmd, env, str(app_dir), wav,
+        f"Audio engine (overtone {variant}, {steps} steps): {source}",
+    )
+    out = _encode(wav, out_base, container, 2)
+    log.info("Overtone wrote %s (stereo 48 kHz)", out)
+    return out
+
+
 def separate_and_enhance(
     source: str | Path,
     out_base: str | Path,
@@ -127,6 +245,8 @@ def separate_and_enhance(
     :data:`ENGINE_AUDIO_MODES`, ``sr_model`` (basic/speech/none), ``sr_steps`` and
     ``stems``.  Returns ``None`` when ``source`` has no audio stream.
     """
+    if cfg.mode == "overtone":
+        return overtone_restore(source, out_base, cfg, container=container)
     streams = probe_audio(source)
     if not streams:
         log.info("Audio engine: %s has no audio stream; skipping.", source)
@@ -167,43 +287,14 @@ def separate_and_enhance(
     ]
     if sep_kind == "deformer":
         cmd += ["--deformer-model", deformer_model, "--deformer-dir", str(app_dir / DEFORMER_DIRNAME)]
-    log.info(
-        "Audio engine (%s): %s + AudioSR %s (%d steps) on stems %s -> %s",
-        cfg.mode, f"DeFormer {deformer_model}" if sep_kind == "deformer" else "demucs htdemucs",
-        getattr(cfg, "sr_model", "basic"), int(getattr(cfg, "sr_steps", 50) or 50),
-        ",".join(stems), source,
+    _run_helper(
+        cmd, env, str(app_dir), wav,
+        "Audio engine (%s): %s + AudioSR %s (%d steps) on stems %s -> %s" % (
+            cfg.mode, f"DeFormer {deformer_model}" if sep_kind == "deformer" else "demucs htdemucs",
+            getattr(cfg, "sr_model", "basic"), int(getattr(cfg, "sr_steps", 50) or 50),
+            ", ".join(stems), source,
+        ),
     )
-    proc = popen_hidden(
-        cmd, cwd=str(app_dir), env=env,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-    )
-    tail: collections.deque[str] = collections.deque(maxlen=40)
-    last_pct = -1
-    assert proc.stdout is not None
-    try:
-        for line in iter(proc.stdout.readline, ""):
-            line = line.rstrip()
-            if not line:
-                continue
-            tail.append(line)
-            if line.startswith("PROGRESS "):
-                try:
-                    pct = int(float(line.split()[1]) * 100)
-                except Exception:
-                    pct = -1
-                if pct >= last_pct + 5:
-                    last_pct = pct
-                    log.info("Audio engine %d%%: %s", pct, " ".join(line.split()[2:]))
-            else:
-                log.debug("[audio] %s", line)
-        rc = proc.wait()
-    finally:
-        try:
-            proc.stdout.close()
-        except Exception:
-            pass
-    if rc != 0 or not wav.exists():
-        raise RuntimeError(f"Audio engine failed (rc={rc}): {' | '.join(list(tail)[-8:])}")
 
     out = _encode(wav, out_base, container, 8 if multichannel else 2)
     log.info("Audio engine wrote %s (%s)", out, "8-channel 7.1" if multichannel else "stereo")

@@ -32,6 +32,7 @@ MODES = (
     "loudnorm",
     "separate_sr_remix",
     "separate_sr_multichannel",
+    "overtone",
 )
 #: Denoise choices: RNNoise neural models (FFmpeg arnndn) or FFmpeg's own afftdn.
 DENOISE_CHOICES = ("rnnoise_sh", "rnnoise_mp", "afftdn")
@@ -52,6 +53,9 @@ class AudioConfig:
     sr_steps: int = 50  # AudioSR DDIM steps
     stems: tuple[str, ...] = ("vocals", "drums", "bass", "other")
     separator: str = "demucs"  # demucs | deformer_m | deformer_s | deformer_paper | deformer_paper_adv
+    # overtone mode (48 kHz stereo bandwidth extension):
+    overtone_variant: str = "base"  # base | small
+    overtone_steps: int = 2  # flow-matching steps (2 = default)
 
 
 def _escape_filter_path(path: str | Path) -> str:

@@ -88,13 +88,26 @@ DEFORMER_PKG = "deformer @ git+https://github.com/facebookresearch/DeFormer@4799
 DEFORMER_HF = "facebook/DeFormer"
 DEFORMER_FILES = ("deformer_m.pt", "deformer_s.pt", "deformer_paper.pt", "deformer_paper_adv.pt")
 
+# Overtone (mrfakename/overtone): 48 kHz stereo bandwidth extension / codec restoration.
+# Needs numpy>=1.24 while AudioSR pins numpy<=1.23.5, so it gets its own venv
+# (engines/venv_overtone) instead of sharing venv_audio.
+OVERTONE_PKG = (
+    "overtone @ git+https://github.com/fakerybakery/overtone.git"
+    "@61fa5b7069d7b17a7230debda6c37b4e92a8534e"
+)
+OVERTONE_HF = "mrfakename/overtone"
+OVERTONE_FILES = (
+    "overtone-base.safetensors", "overtone-base.json",
+    "overtone-small.safetensors", "overtone-small.json",
+)
+
 WANGP_REPO = "https://github.com/deepbeepmeep/WanGP/archive/5c3d1d9eff572128397cd26bcc5d6adaca38549a.zip"
 
 PYPI = "https://pypi.org/simple"
 TORCH_CU128 = "https://download.pytorch.org/whl/cu128"
 TORCH_CU130 = "https://download.pytorch.org/whl/cu130"
 
-ENGINES = ("relayvsr", "vosr", "kandinsky", "ltx", "audio", "diffusion")
+ENGINES = ("relayvsr", "vosr", "kandinsky", "ltx", "audio", "overtone", "diffusion")
 
 
 # -- helpers -------------------------------------------------------------------
@@ -375,12 +388,36 @@ def install_audio(with_weights: bool) -> None:
         run([str(vp), "-c", code], cwd=app, env=env)
 
 
+def install_overtone(with_weights: bool) -> None:
+    """Overtone audio engine: 48 kHz stereo bandwidth extension in its own venv.
+
+    Python 3.12 + torch 2.10 (cu128) — overtone needs numpy>=1.24 while AudioSR in
+    venv_audio pins numpy<=1.23.5, so it gets a separate venv.  Checkpoints are
+    ~100 MB (base 61.6 MB + small 37.4 MB), ungated, Apache-2.0.
+    """
+    vp = ensure_venv("overtone", "3.12")
+    pip("overtone", "torch==2.10.0", index=TORCH_CU128)
+    pip("overtone", OVERTONE_PKG)
+    app = APPS / "overtone"
+    app.mkdir(parents=True, exist_ok=True)
+    if with_weights:
+        env = uv_env()
+        env["HF_HOME"] = str(app / "hf")
+        code = (
+            "from huggingface_hub import hf_hub_download\n"
+            f"for f in {OVERTONE_FILES!r}:\n"
+            f"    print('ok', hf_hub_download({OVERTONE_HF!r}, f, local_dir={str(app)!r}))\n"
+        )
+        run([str(vp), "-c", code], cwd=app, env=env)
+
+
 INSTALLERS = {
     "relayvsr": install_relayvsr,
     "vosr": install_vosr,
     "kandinsky": install_kandinsky,
     "ltx": install_ltx,
     "audio": install_audio,
+    "overtone": install_overtone,
     "diffusion": install_diffusion,
 }
 
@@ -411,6 +448,14 @@ def engine_ready(engine: str) -> bool:
             and (base / "model_index.json").exists()
             and (base / "unet" / "diffusion_pytorch_model.fp16.safetensors").exists()
             and (base / "vae" / "diffusion_pytorch_model.fp16.safetensors").exists()
+        )
+    if engine == "overtone":
+        sp = venv_dir("overtone") / "Lib" / "site-packages"
+        app = APPS / "overtone"
+        return (
+            (sp / "overtone").exists()
+            and (app / "overtone-base.safetensors").exists()
+            and (app / "overtone-base.json").exists()
         )
     if engine == "audio":
         hf = APPS / "audio" / "hf" / "hub"

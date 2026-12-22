@@ -1043,6 +1043,38 @@
       "size_bytes": 623319872
     },
     {
+      "name": "overtone_base",
+      "task": "audio",
+      "kind": "engine",
+      "version": "Overtone base 30.8M (engines/venv_overtone)",
+      "min_vram_gb": 2,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "Apache-2.0 (mrfakename/overtone)",
+      "recommended_for": "Overtone: 48 kHz stereo bandwidth extension / codec restoration (base model, 30.8M params — default)",
+      "notes": "Overtone (mrfakename/overtone, experimental): restores low-bitrate MP3/AAC/Vorbis/Opus or low-passed stereo audio to 48 kHz stereo in a few flow-matching steps (2 by default), working directly in cubic-compressed Mid/Side complex STFT space (2D Conv U-Net + Axial DiT bottleneck, no neural vocoder). Audio mode 'overtone' (audio_overtone_variant base|small, audio_overtone_steps 1/2/4/8). Runs in engines/venv_overtone: install with 'python engines/setup_engines.py overtone' (~62 MB weights).",
+      "size_bytes": 61741796
+    },
+    {
+      "name": "overtone_small",
+      "task": "audio",
+      "kind": "engine",
+      "version": "Overtone small 18.7M (engines/venv_overtone)",
+      "min_vram_gb": 2,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "Apache-2.0 (mrfakename/overtone)",
+      "recommended_for": "Overtone: 48 kHz stereo bandwidth extension / codec restoration (small model, 18.7M params — faster)",
+      "notes": "Overtone small (mrfakename/overtone, experimental): uniform 32-band Axial DiT bottleneck, faster inference than base; same audio mode 'overtone' with audio_overtone_variant small. Runs in engines/venv_overtone: install with 'python engines/setup_engines.py overtone' (~37 MB weights).",
+      "size_bytes": 37510222
+    },
+    {
       "name": "sdxl_hires_x2",
       "task": "sr",
       "kind": "engine",
