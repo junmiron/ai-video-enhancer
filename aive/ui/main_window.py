@@ -91,6 +91,17 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.setWindowTitle("AI Video Enhancer")
         self.resize(1280, 800)
+        # Never open larger than the screen (small laptops / scaled displays).
+        try:
+            from PySide6.QtGui import QGuiApplication
+
+            scr = QGuiApplication.primaryScreen()
+            if scr is not None:
+                g = scr.availableGeometry()
+                if g.width() > 0 and g.height() > 0:
+                    self.resize(min(1280, max(900, g.width() - 60)), min(800, max(600, g.height() - 60)))
+        except Exception:  # pragma: no cover - headless / platform without screens
+            pass
 
         self._settings_path = settings_path
         self.settings: Settings = load_settings(settings_path)

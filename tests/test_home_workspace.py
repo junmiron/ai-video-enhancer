@@ -60,6 +60,18 @@ def test_home_tabs_and_template_cards(home):
     assert home.image_opts.isVisibleTo(home) and not home.audio_opts.isVisibleTo(home)
 
 
+def test_home_minimum_width_fits_screen(home):
+    """Long template descriptions must not widen the window (regression: 7894 px min width)."""
+    for kind in ("video", "audio", "image"):
+        home.show_tab(kind)
+        assert home.minimumSizeHint().width() < 1000, kind
+        for key, btn in home._template_buttons.items():
+            assert "\n" not in btn.text(), key  # label only; description is a wrapped label
+            assert len(btn.text()) < 40, key
+    home.show_tab("video")
+    assert home.templates_grid.count() == len(TEMPLATE_SETS["video"])
+
+
 def test_template_click_emits_key(home):
     got = []
     home.template_selected.connect(got.append)

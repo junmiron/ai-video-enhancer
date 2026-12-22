@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QTabBar,
     QTableWidget,
     QTableWidgetItem,
@@ -232,6 +233,8 @@ class HomePage(QWidget):
         self.analyze_btn.clicked.connect(self._on_analyze_clicked)
         self.analyze_status = QLabel("")
         self.analyze_status.setProperty("role", "dim")
+        self.analyze_status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.analyze_status.setMinimumWidth(40)
         self.apply_btn = QPushButton("Apply suggestions")
         self.apply_btn.setEnabled(False)
         self.apply_btn.clicked.connect(self._on_apply_suggestions)
@@ -256,9 +259,10 @@ class HomePage(QWidget):
 
         # Extras (same fields as the Advanced page).
         self.extras_box = QWidget()
-        ex = QHBoxLayout(self.extras_box)
+        ex = QGridLayout(self.extras_box)
         ex.setContentsMargins(0, 0, 0, 0)
-        ex.setSpacing(12)
+        ex.setHorizontalSpacing(12)
+        ex.setVerticalSpacing(4)
         self.face_cb = QCheckBox("Face restoration")
         self.face_temporal_cb = QCheckBox("temporal-stable")
         self.face_temporal_cb.setToolTip("Track faces across frames: pre-clean, anchor blend, temporal smooth.")
@@ -269,10 +273,14 @@ class HomePage(QWidget):
         self.widescreen_cb = QCheckBox("Widescreen")
         self.stereo_cb = QCheckBox("3D stereoscopy")
         self.depth_cb = QCheckBox("Depth map")
-        for w in (self.face_cb, self.face_temporal_cb, self.audio_cb, self.widescreen_cb, self.stereo_cb, self.depth_cb):
-            ex.addWidget(w)
-        ex.addWidget(self.audio_mode_combo)
-        ex.addStretch(1)
+        ex.addWidget(self.face_cb, 0, 0)
+        ex.addWidget(self.face_temporal_cb, 0, 1)
+        ex.addWidget(self.audio_cb, 1, 0)
+        ex.addWidget(self.audio_mode_combo, 1, 1)
+        ex.addWidget(self.widescreen_cb, 2, 0)
+        ex.addWidget(self.stereo_cb, 2, 1)
+        ex.addWidget(self.depth_cb, 2, 2)
+        ex.setColumnStretch(3, 1)
         lay.addWidget(self.extras_box)
 
         # Audio-only / image-only output controls.
@@ -330,6 +338,8 @@ class HomePage(QWidget):
             "TensorRT engines build automatically at first use of each model."
         )
         fr_text.setWordWrap(True)
+        fr_text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        fr_text.setMinimumWidth(40)
         self.download_bar = QProgressBar()
         self.download_bar.setRange(0, 100)
         self.download_bar.setValue(0)
@@ -394,18 +404,35 @@ class HomePage(QWidget):
             if w is not None:
                 w.deleteLater()
         keys = template_keys(self._kind)
-        cols = 3 if len(keys) > 3 else len(keys)
+        cols = 3 if len(keys) > 3 else max(len(keys), 1)
         for i, key in enumerate(keys):
             p = PRESETS[key]
-            btn = QPushButton(f"{p['label']}\n{p['description']}")
+            # A card = short checkable button (title) + wrapped dim description. The
+            # description never drives the width (Ignored size policy), so long preset
+            # texts cannot widen the window past the screen.
+            card = QFrame()
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(0, 0, 0, 4)
+            cl.setSpacing(2)
+            btn = QPushButton(p["label"])
             btn.setCheckable(True)
             btn.setToolTip(p["description"])
-            btn.setMinimumHeight(54)
-            btn.setStyleSheet("text-align: left; padding: 6px 10px;")
+            btn.setStyleSheet("text-align: left; padding: 6px 10px; font-weight: 600;")
             btn.clicked.connect(lambda _checked=False, k=key: self.template_selected.emit(k))
+            desc = QLabel(p["description"])
+            desc.setProperty("role", "dim")
+            desc.setWordWrap(True)
+            desc.setContentsMargins(10, 0, 10, 0)
+            desc.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            desc.setMinimumWidth(40)
+            cl.addWidget(btn)
+            cl.addWidget(desc)
+            card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
             self._template_group.addButton(btn)
-            self.templates_grid.addWidget(btn, i // cols, i % cols)
+            self.templates_grid.addWidget(card, i // cols, i % cols)
             self._template_buttons[key] = btn
+        for c in range(3):
+            self.templates_grid.setColumnStretch(c, 1 if c < cols else 0)
 
     def set_active_template(self, key: str) -> None:
         btn = self._template_buttons.get(key)
@@ -494,6 +521,8 @@ class HomePage(QWidget):
             det.setProperty("role", "dim")
             det.setWordWrap(True)
             det.setContentsMargins(24, 0, 0, 0)
+            det.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            det.setMinimumWidth(40)
             cb.setProperty("sug_key", s.key)
             self._sug_lay.addWidget(cb)
             self._sug_lay.addWidget(det)
