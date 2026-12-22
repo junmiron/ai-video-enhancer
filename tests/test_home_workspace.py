@@ -47,17 +47,66 @@ def test_home_tabs_and_template_cards(home):
     assert [home.tabs.tabText(i) for i in range(3)] == ["Video", "Audio", "Image / photo"]
     assert home.current_kind() == "video"
     assert set(home._template_buttons) == set(TEMPLATE_SETS["video"])
-    assert home.extras_box.isVisibleTo(home) and not home.audio_opts.isVisibleTo(home)
+    assert home.extras_box.isVisibleTo(home) and not home.audio_panel.isVisibleTo(home)
 
     home.show_tab("audio")
     assert home.current_kind() == "audio"
-    assert set(home._template_buttons) == set(TEMPLATE_SETS["audio"])
-    assert home.audio_opts.isVisibleTo(home) and not home.extras_box.isVisibleTo(home)
+    # Audio tab: no template cards, the full audio options instead (same fields as Advanced)
+    assert home._template_buttons == {}
+    assert home.templates_wrap.isVisibleTo(home) is False and home.tpl_head.isVisibleTo(home) is False
+    assert home.audio_panel.isVisibleTo(home) and not home.extras_box.isVisibleTo(home)
+    assert home.audio_full_mode_combo.count() == 6
+    assert home.audio_denoise_combo.count() == 3 and home.audio_separator_combo.count() == 5
+    assert home.audio_sr_model_combo.count() == 3 and home.audio_sr_steps_combo.count() == 4
+    assert home.audio_fmt_combo.count() == 5
 
     home.show_tab("image")
     assert home.current_kind() == "image"
     assert set(home._template_buttons) == set(TEMPLATE_SETS["image"])
-    assert home.image_opts.isVisibleTo(home) and not home.audio_opts.isVisibleTo(home)
+    assert home.templates_wrap.isVisibleTo(home) and home.tpl_head.isVisibleTo(home)
+    assert home.image_opts.isVisibleTo(home) and not home.audio_panel.isVisibleTo(home)
+
+
+def test_audio_tab_full_options_sync_and_gating(home):
+    patches: list[dict] = []
+    home.settings_patch.connect(patches.append)
+    home.show_tab("audio")
+    home.load(Settings(audio_enhance_enabled=False))
+    assert home.audio_enh_cb.isChecked() is False
+    assert home.audio_full_mode_combo.isEnabled() is False  # gated by the enable checkbox
+    home.audio_enh_cb.setChecked(True)
+    assert home.audio_full_mode_combo.isEnabled() is True
+    assert patches and patches[-1]["audio_enhance_enabled"] is True
+    assert home.audio_cb.isChecked() is True  # mirrored into the video extras
+    # separate_sr_* mode enables separator / AudioSR controls, disables the denoiser
+    home.audio_full_mode_combo.setCurrentIndex(home.audio_full_mode_combo.findData("separate_sr_remix"))
+    assert home.audio_separator_combo.isEnabled() and home.audio_sr_model_combo.isEnabled()
+    assert home.audio_sr_steps_combo.isEnabled() and home.audio_denoise_combo.isEnabled() is False
+    assert home.audio_mode_combo.currentData() == "separate_sr_remix"  # video extras mirrored
+    home.audio_separator_combo.setCurrentIndex(home.audio_separator_combo.findData("deformer_m"))
+    home.audio_sr_model_combo.setCurrentIndex(home.audio_sr_model_combo.findData("speech"))
+    home.audio_sr_steps_combo.setCurrentIndex(home.audio_sr_steps_combo.findData(100))
+    home.audio_fmt_combo.setCurrentIndex(home.audio_fmt_combo.findData("flac"))
+    p = patches[-1]
+    assert p["audio_separator"] == "deformer_m" and p["audio_sr_model"] == "speech"
+    assert p["audio_sr_steps"] == 100 and p["audio_output_format"] == "flac"
+    # denoise mode enables the denoiser instead
+    home.audio_full_mode_combo.setCurrentIndex(home.audio_full_mode_combo.findData("denoise_upsample48k"))
+    assert home.audio_denoise_combo.isEnabled() and home.audio_separator_combo.isEnabled() is False
+    # load reflects every audio field (incl. multichannel, absent from the video extras list)
+    home.load(Settings(audio_enhance_enabled=True, audio_enhance_mode="separate_sr_multichannel",
+                       audio_denoise="afftdn", audio_separator="deformer_paper", audio_sr_model="none",
+                       audio_sr_steps=200, audio_output_format="opus"))
+    data = home.collect()
+    assert data["audio_enhance_mode"] == "separate_sr_multichannel"
+    assert data["audio_denoise"] == "afftdn" and data["audio_separator"] == "deformer_paper"
+    assert data["audio_sr_model"] == "none" and data["audio_sr_steps"] == 200
+    assert data["audio_output_format"] == "opus"
+    assert home.audio_full_mode_combo.currentData() == "separate_sr_multichannel"
+    # changing the video-extras mode mirrors back into the panel
+    home.show_tab("video")
+    home.audio_mode_combo.setCurrentIndex(home.audio_mode_combo.findData("loudnorm"))
+    assert home.audio_full_mode_combo.currentData() == "loudnorm"
 
 
 def test_home_minimum_width_fits_screen(home):
@@ -75,11 +124,15 @@ def test_home_minimum_width_fits_screen(home):
 def test_template_click_emits_key(home):
     got = []
     home.template_selected.connect(got.append)
+    home._template_buttons["video_old_tv"].click()
+    assert got == ["video_old_tv"]
+    home.set_active_template("video_old_tv")
+    assert home._template_buttons["video_old_tv"].isChecked() is True
+    home.show_tab("image")
+    home._template_buttons["image_detail"].click()
+    assert got[-1] == "image_detail"
     home.show_tab("audio")
-    home._template_buttons["audio_speech"].click()
-    assert got == ["audio_speech"]
-    home.set_active_template("audio_speech")
-    assert home._template_buttons["audio_speech"].isChecked() is True
+    assert home._template_buttons == {}  # no templates on the Audio tab
 
 
 def test_extras_patch_and_load_round_trip(home):

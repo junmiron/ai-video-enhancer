@@ -60,10 +60,10 @@ detail option).
    sampled frames are noisy", "Audio: denoise + AudioSR speech → 48 kHz". Tick what
    you want and press **Apply suggestions**. Content type (anime vs live action) is
    chosen by the template, not guessed.
-3. **Extras** on Home (same switches as Advanced): face restoration (+ temporal
+- **Extras** on Home (same switches as Advanced): face restoration (+ temporal
    workflow), audio improvements (+ mode), widescreen, 3D stereoscopy, depth map.
-   The Audio tab has an output-format choice (m4a / flac / wav / mp3 / opus), the
-   Image tab PNG / JPEG / WebP + quality.
+   The Audio tab shows the full audio options (no template cards), the Image tab
+   PNG / JPEG / WebP + quality.
 4. Click **Enhance all**. The Processing page shows per-stage progress, overall
    ETA, VRAM/RAM meters and a live log. *Pause / Resume / Cancel* work at any
    time; cancelling is safe — finished jobs are never touched.
@@ -79,10 +79,18 @@ detail option).
 | **Audio** | mp3, wav, flac, m4a, aac, ogg, opus, wma, aiff | audio enhancement only: RNNoise / afftdn denoise, 48 kHz resample, loudnorm, AudioSR + Demucs/DeFormer stems | audio-only file (`audio_output_format`: m4a AAC 256k, flac, wav, mp3, opus) |
 | **Image** | png, jpg, webp, bmp, tif | the frame stages on the single image: widescreen, upscale (frame models + per-frame engines incl. SDXL HiRes Fix), face restoration, QA | PNG / JPEG / WebP (`image_output_format`, `image_quality`) |
 
-Audio templates: *Speech / voice cleanup* (RNNoise + 48 kHz), *Music restore*
-(Demucs stems + AudioSR), *Loudness / format only* (loudnorm). Image templates:
-*Anime image x2*, *Photo restore x4*, *Old photo (face + denoise)*, *AI detail pass
-(SDXL HiRes Fix 1×)*.
+**Audio tab** — no template cards: the full audio options are shown directly (the same
+fields as the Advanced page): *Enhance the audio* checkbox, **Mode** (denoise / 48 kHz
+upsampling / denoise + 48 kHz / loudnorm / separate stems + AudioSR remix or
+multichannel), **Denoiser** (RNNoise gentle/stronger, afftdn), **Separator** (Demucs or
+a DeFormer checkpoint), **AudioSR model** (basic / speech / none) + **Steps**, and the
+**Output** format (m4a / flac / wav / mp3 / opus). The controls are gated by the mode:
+denoiser only for the denoise modes, separator + AudioSR only for the `separate_sr_*`
+modes. Leave *Enhance the audio* off to just convert the format. *Analyze & suggest*
+still works on the Audio tab.
+
+**Image tab** templates: *Anime image x2*, *Photo restore x4*, *Old photo (face +
+denoise)*, *AI detail pass (SDXL HiRes Fix 1×)*.
 
 ## Presets
 
