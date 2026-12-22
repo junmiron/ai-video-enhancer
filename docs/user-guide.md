@@ -211,6 +211,7 @@ the UI tooltips. Full audit with verification dates: [docs/licenses.md](licenses
 | Kandinsky-6-SR x2 / x4 | MIT (Kandinsky Lab) | own venv `engines/venv_kandinsky` | KVAE + latent upscaler + 2-step DiT; clips of 121 frames with 8-frame cross-fade. Install: `python engines/setup_engines.py kandinsky` (~17.5 GB). |
 | Kandinsky ImageSR 2.0 Flash x2 / x4 | MIT (Kandinsky Lab) | same `engines/venv_kandinsky` | One-step, prompt-free image SR (2B, creativity 4, sliding 31×31 attention) applied per frame — fast detail enhancer, no temporal model. Same install command (+4.3 GB weights). |
 | LTX-2.5 x2 (WanGP) | WanGP / LTX-2 Community licences | own venv `engines/venv_ltx` | Generative upscale through WanGP video post-processing; models download on first use. Install: `python engines/setup_engines.py ltx`. |
+| SDXL HiRes Fix x2 / x4 | CreativeML OpenRAIL++-M (SDXL base 1.0) | own venv `engines/venv_diffusion` | Detail pass: Lanczos x2/x4 then tiled SDXL img2img at low denoise (Ultimate SD Upscale style) — adds crisp texture while keeping composition. Best as the last pass after a real upscaler. Install: `python engines/setup_engines.py diffusion` (~7 GB SDXL base fp16). |
 | SeedVR2-3B *(experimental)* | Apache-2.0 (ByteDance) | CUDA only | One-step diffusion video restoration transformer — runs temporal clips through a Video-VAE + NaDiT denoise with wavelet color-fix blending onto the input frames. Highest quality/detail but heavy (~14 GB weights across 4 files, ≥12 GiB free VRAM; slowest of the lineup). See [docs/seedvr2.md](seedvr2.md) for how it works and its status. |
 
 **Frame interpolation**
@@ -293,6 +294,22 @@ The separated stems are kept in the job store under `audio_enhanced_engine/stems
 (audio or video); with enhancement enabled that file is processed instead. Output
 audio is AAC 256k in `.m4a` (MP4; 512k for the 8-channel mode) or FLAC (MKV),
 stream-copied into the result.
+
+## SDXL HiRes Fix (tiled img2img detail pass)
+
+`sdxl_hires_x2` / `sdxl_hires_x4` add texture rather than structure: each frame is
+upscaled (Lanczos) to x2/x4 and then passed through SDXL base 1.0 img2img tile by
+tile at low denoise, the tiles feather-blended together. Use it as **Pass 2** (or
+the only pass when the clip is already high resolution) after a real upscaler such
+as SeedVR2 x4 / RelayVSR x4 — denoise 0.20–0.35 keeps the composition while adding
+crisp micro-detail; higher values start changing content.
+
+Settings → **SDXL HiRes Fix**: prompt (default "high detail, crisp texture, sharp
+focus, natural lighting, photographic"), negative prompt, denoise (0.30), steps
+(25; effective steps = steps × denoise), CFG (5.0), tile (512 / 768 / 1024 px),
+overlap (128 px) and seed. A 1024-px tile at denoise 0.30 takes roughly 1–2 s on a
+32 GB card; a 1280x960 frame is 2–4 tiles. SD 3.5 Medium/Large are not included
+because they are gated on Hugging Face (licence acceptance + token).
 
 ## Performance notes
 

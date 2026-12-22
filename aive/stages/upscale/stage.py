@@ -77,6 +77,15 @@ class UpscaleConfig:
     scale: int | None = None  # target output scale; None -> the model's native scale
     passes: list[SRPassConfig] = field(default_factory=list)  # staged multi-pass sequence
     backend: str = "auto"  # auto | tensorrt | cuda | onnx
+    # SDXL "HiRes Fix" detail pass (tiled img2img at low denoise, Ultimate SD Upscale style)
+    sdxl_prompt: str = ""
+    sdxl_negative: str = ""
+    sdxl_denoise: float = 0.30
+    sdxl_steps: int = 25
+    sdxl_cfg: float = 5.0
+    sdxl_tile: int = 1024
+    sdxl_overlap: int = 128
+    sdxl_seed: int = 42
 
 
 class SRRunner:
@@ -598,9 +607,21 @@ class UpscaleStage:
         key = (model_name, cur_w, cur_h)
         runner = self._engine_runners.get(key)
         if runner is None:
+            extra: list[str] = []
+            if spec.engine == "sdxl":
+                extra = [
+                    "--denoise", f"{float(self.cfg.sdxl_denoise):.3f}",
+                    "--steps", str(int(self.cfg.sdxl_steps)),
+                    "--cfg", f"{float(self.cfg.sdxl_cfg):.2f}",
+                    "--prompt", self.cfg.sdxl_prompt or "",
+                    "--negative", self.cfg.sdxl_negative or "",
+                    "--sdxl-tile", str(int(self.cfg.sdxl_tile)),
+                    "--sdxl-overlap", str(int(self.cfg.sdxl_overlap)),
+                    "--seed", str(int(self.cfg.sdxl_seed)),
+                ]
             log.info("Upscaling: %s @ %dx%d -> x%d (external engine '%s', venv engines/venv_%s)",
                      model_name, cur_w, cur_h, native, spec.engine, spec.engine)
-            runner = EngineStreamRunner(model_name, cur_w, cur_h, native)
+            runner = EngineStreamRunner(model_name, cur_w, cur_h, native, extra_args=extra)
             self._engine_runners[key] = runner
         for f in runner.stream(frames, ctl=ctl):
             check_control(ctl)

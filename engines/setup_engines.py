@@ -94,7 +94,7 @@ PYPI = "https://pypi.org/simple"
 TORCH_CU128 = "https://download.pytorch.org/whl/cu128"
 TORCH_CU130 = "https://download.pytorch.org/whl/cu130"
 
-ENGINES = ("relayvsr", "vosr", "kandinsky", "ltx", "audio")
+ENGINES = ("relayvsr", "vosr", "kandinsky", "ltx", "audio", "diffusion")
 
 
 # -- helpers -------------------------------------------------------------------
@@ -273,6 +273,19 @@ def install_kandinsky(with_weights: bool) -> None:
         run([str(vp), "-c", code], cwd=app, env=env)
 
 
+# SDXL "HiRes Fix" detail pass (tiled img2img at low denoise, Ultimate SD Upscale style):
+# the ungated SDXL base 1.0 fp16 variant (~7 GB). SD 3.5 is gated on Hugging Face
+# (license acceptance + token) so it is not downloaded automatically.
+SDXL_HF = "stabilityai/stable-diffusion-xl-base-1.0"
+SDXL_PATTERNS = (
+    "model_index.json", "scheduler/*",
+    "unet/config.json", "unet/diffusion_pytorch_model.fp16.safetensors",
+    "text_encoder/config.json", "text_encoder/model.fp16.safetensors",
+    "text_encoder_2/config.json", "text_encoder_2/model.fp16.safetensors",
+    "tokenizer/*", "tokenizer_2/*",
+    "vae/config.json", "vae/diffusion_pytorch_model.fp16.safetensors",
+)
+
 LTX_LORA_HF = "DeepBeepMeep/LTX-2"
 LTX_OUTPAINT_LORA = "ltx-2.3-22b-ic-lora-in-outpainting-0.9.safetensors"
 
@@ -294,6 +307,29 @@ def install_ltx(with_weights: bool) -> None:
         code = (
             "from huggingface_hub import hf_hub_download\n"
             f"print('ok', hf_hub_download({LTX_LORA_HF!r}, {LTX_OUTPAINT_LORA!r}, local_dir={str(lora_dir)!r}))\n"
+        )
+        run([str(vp), "-c", code], cwd=app, env=env)
+
+
+def install_diffusion(with_weights: bool) -> None:
+    """SDXL HiRes Fix engine: diffusers + the SDXL base 1.0 fp16 pipeline (~7 GB).
+
+    The streaming helper (engines/helpers/engine_stream.py --engine sdxl) runs
+    inside this venv: Lanczos xN, then tiled SDXL img2img at low denoise.
+    """
+    vp = ensure_venv("diffusion", "3.12")
+    pip("diffusion", "torch==2.10.0", "torchvision==0.25.0", "torchaudio==2.10.0", index=TORCH_CU128)
+    pip("diffusion", "diffusers==0.35.2", "transformers==4.57.6", "accelerate>=1.0", "safetensors>=0.4.5",
+        "huggingface-hub>=0.34,<1", "pillow>=10", "numpy>=1.24,<3")
+    app = APPS / "diffusion"
+    app.mkdir(parents=True, exist_ok=True)
+    if with_weights:
+        env = uv_env()
+        env["HF_HOME"] = str(app / "hf")
+        code = (
+            "from huggingface_hub import snapshot_download\n"
+            f"print(snapshot_download({SDXL_HF!r}, allow_patterns={list(SDXL_PATTERNS)!r}, "
+            f"local_dir={str(app / 'sdxl-base')!r}))\n"
         )
         run([str(vp), "-c", code], cwd=app, env=env)
 
@@ -345,6 +381,7 @@ INSTALLERS = {
     "kandinsky": install_kandinsky,
     "ltx": install_ltx,
     "audio": install_audio,
+    "diffusion": install_diffusion,
 }
 
 
@@ -366,6 +403,15 @@ def engine_ready(engine: str) -> bool:
         return hf.exists() and any(p.name.startswith("models--kandinskylab--Kandinsky-6.0") for p in hf.iterdir())
     if engine == "ltx":
         return (APPS / "wangp" / "wgp.py").exists()
+    if engine == "diffusion":
+        sp = venv_dir("diffusion") / "Lib" / "site-packages"
+        base = APPS / "diffusion" / "sdxl-base"
+        return (
+            (sp / "diffusers").exists()
+            and (base / "model_index.json").exists()
+            and (base / "unet" / "diffusion_pytorch_model.fp16.safetensors").exists()
+            and (base / "vae" / "diffusion_pytorch_model.fp16.safetensors").exists()
+        )
     if engine == "audio":
         hf = APPS / "audio" / "hf" / "hub"
         sp = venv_dir("audio") / "Lib" / "site-packages"

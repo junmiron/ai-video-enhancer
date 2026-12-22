@@ -71,6 +71,15 @@ class PipelineConfig:
     sr_model: str = "shufflecugan_x2"  # registry name (task=sr)
     sr_scale: int | None = None  # target output scale; None -> model's native scale
     sr_passes: list = field(default_factory=list)  # list of {"model": str, "scale": int} for staged multi-pass SR
+    # SDXL "HiRes Fix" detail pass (tiled img2img at low denoise)
+    sdxl_prompt: str = ""
+    sdxl_negative: str = ""
+    sdxl_denoise: float = 0.30
+    sdxl_steps: int = 25
+    sdxl_cfg: float = 5.0
+    sdxl_tile: int = 1024
+    sdxl_overlap: int = 128
+    sdxl_seed: int = 42
 
     # Artifact QA / restore (M4) — design.md §4.4 user controls
     qa_enabled: bool = True
@@ -150,6 +159,14 @@ class PipelineConfig:
             fi_target_fps=s.fi_target_fps,
             fi_multiplier=s.fi_multiplier,
             fi_dedup_threshold=s.fi_dedup_threshold,
+            sdxl_prompt=getattr(s, "sdxl_prompt", "") or "",
+            sdxl_negative=getattr(s, "sdxl_negative", "") or "",
+            sdxl_denoise=float(getattr(s, "sdxl_denoise", 0.30) or 0.30),
+            sdxl_steps=int(getattr(s, "sdxl_steps", 25) or 25),
+            sdxl_cfg=float(getattr(s, "sdxl_cfg", 5.0) or 5.0),
+            sdxl_tile=int(getattr(s, "sdxl_tile", 1024) or 1024),
+            sdxl_overlap=int(getattr(s, "sdxl_overlap", 128) or 128),
+            sdxl_seed=int(getattr(s, "sdxl_seed", 42) or 42),
             sr_enabled=s.sr_enabled,
             sr_model=s.sr_model,
             sr_scale=s.sr_scale,
@@ -229,6 +246,14 @@ class PipelineConfig:
             scale=self.sr_scale,
             passes=passes,
             backend=self.inference_backend,
+            sdxl_prompt=self.sdxl_prompt,
+            sdxl_negative=self.sdxl_negative,
+            sdxl_denoise=self.sdxl_denoise,
+            sdxl_steps=self.sdxl_steps,
+            sdxl_cfg=self.sdxl_cfg,
+            sdxl_tile=self.sdxl_tile,
+            sdxl_overlap=self.sdxl_overlap,
+            sdxl_seed=self.sdxl_seed,
         )
 
     def qa_config(self):

@@ -11,6 +11,7 @@ as child processes started by `aive/stages/upscale/engine_runner.py`.
 | `vosr_x2` | VOSR 2.0 ("VisionNext") | `venv_vosr` (py3.12, torch 2.10 cu128, diffusers 0.35.0) | `apps/vosr` + `apps/vosr/preset/ckpts` (~7 GB) | Apache-2.0 |
 | `kandinsky_x2`, `kandinsky_x4` | Kandinsky-6-SR 2.0 (video) | `venv_kandinsky` (py3.12, torch 2.10 cu128, diffusers ≥0.42) | `apps/kandinsky/hf` (~17.5 GB) | MIT (weights: Kandinsky 6 licence) |
 | `kandinsky_imagesr_x2`, `kandinsky_imagesr_x4` | Kandinsky ImageSR 2.0 Flash (one-step per-frame image SR) | same `venv_kandinsky` (`kandinsky-image-sr` 1.2) | `apps/kandinsky/hf` (+4.3 GB) | MIT (FLUX.1-schnell VAE: Apache-2.0) |
+| `sdxl_hires_x2`, `sdxl_hires_x4` | SDXL "HiRes Fix" detail pass: Lanczos xN + tiled SDXL img2img at low denoise (`engine_stream.py --engine sdxl`) | `venv_diffusion` (py3.12, torch 2.10 cu128, diffusers 0.35.2, transformers 4.57.6, accelerate) | `apps/diffusion/sdxl-base` (SDXL base 1.0 fp16, ~7 GB) | CreativeML OpenRAIL++-M (SDXL base 1.0) |
 | `ltx25_x2`; widescreen `ltx_outpaint` | LTX-2.5 upscale via WanGP; widescreen generative outpainting with the In-Outpainting IC-LoRA (`ltx-2.3-22b-ic-lora-in-outpainting-0.9.safetensors`, 1.31 GB in `apps/wangp/loras/ltx2/`) | `venv_ltx` (py3.11, torch 2.10 cu130) | `apps/wangp` (models download on first use) | WanGP / LTX-2 Community licences |
 | audio modes `separate_sr_remix` / `separate_sr_multichannel` | Separator: Demucs 4.1 `htdemucs` (4 stems) **or** DeFormer 1.0 (`deformer_m.pt` default; `deformer_s`, `deformer_paper`, `deformer_paper_adv`) — 12 stems folded into the same 4 groups; + AudioSR 0.0.7 (`audiosr_basic`, `audiosr_speech`) | `venv_audio` (py3.11, torch 2.10 cu128 + torchaudio 2.10, numpy 1.23.5, transformers 4.30.2) | `apps/audio/hf` (2 × 6.2 GB AudioSR) + `apps/audio/deformer` (4 checkpoints, 2.0 GB; sha256-checked) + Demucs `htdemucs` on first run | MIT (AudioSR, Demucs); **DeFormer weights CC-BY-NC 4.0 (non-commercial)** |
 
@@ -68,6 +69,13 @@ the helper scripts always run from the app's own `engines/helpers/`.)
   `ic-lora-outpaint`). Long clips run in 49-frame windows in one process.
   Measured at 1280x704 on a 32 GB card: profile 1 ≈ 22.5 GiB peak (~55 s per
   window), profile 4 ≈ 6.7 GiB (streamed from RAM, ~4x slower).
+* **SDXL HiRes Fix** (`helpers/engine_stream.py --engine sdxl`, app models
+  `sdxl_hires_x2` / `sdxl_hires_x4`) — streaming, one long-lived process per pass:
+  each frame is Lanczos-upscaled xN, covered by tiles (`--sdxl-tile` 1024,
+  `--sdxl-overlap` 128) that run through `StableDiffusionXLImg2ImgPipeline`
+  (fp16) with `--denoise` strength (0.30 default) and feather-blended. The prompt
+  is encoded once per process. ~8 GB weights + activations (min_vram 12 GB).
+  Install: `python engines/setup_engines.py diffusion` (~7 GB).
 * **Audio engine** (Demucs + AudioSR) — `helpers/engine_audio.py` runs once per job
   on the video's audio track (or the external audio file set in Settings):
   Demucs `htdemucs` separates vocals/drums/bass/other, AudioSR super-resolves

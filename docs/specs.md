@@ -68,7 +68,21 @@ code folder and weights (all gitignored), and the app runs it as a child process
 | `kandinsky_x2`, `kandinsky_x4` | Kandinsky-6-SR 2.0 (Kandinsky Lab, MIT) | `engines/venv_kandinsky` (py3.12, torch 2.10 cu128, diffusers >= 0.42) | x2 / x4 | ~17.5 GB (diffusers bundle) |
 | `kandinsky_imagesr_x2`, `kandinsky_imagesr_x4` | Kandinsky ImageSR 2.0 Flash (Kandinsky Lab, MIT) — one-step prompt-free image SR, applied per frame | same `engines/venv_kandinsky` (`kandinsky-image-sr` 1.2) | x2 / x4 | 4.26 GB (2B transformer + FLUX VAE) |
 | `ltx25_x2` | LTX-2.5 upscale via WanGP (WanGP / LTX-2 Community licences) | `engines/venv_ltx` (py3.11, torch 2.10 cu130, torchaudio) | x2 | downloaded by WanGP on first use |
+| `sdxl_hires_x2`, `sdxl_hires_x4` | SDXL "HiRes Fix" detail pass (CreativeML OpenRAIL++-M) — Lanczos xN then tiled SDXL img2img at low denoise (Ultimate SD Upscale style), streaming per frame | `engines/venv_diffusion` (py3.12, torch 2.10 cu128, diffusers 0.35.2, transformers 4.57.6, accelerate) | x2 / x4 | 7 GB SDXL base 1.0 fp16 in `engines/apps/diffusion/sdxl-base` (`setup_engines.py diffusion`) |
 
+- **SDXL HiRes Fix** (`sdxl_hires_x2/x4`, `engine_stream.py --engine sdxl`): a detail /
+  texture pass for a pre-upscaled image, run per frame over the same framed protocol.
+  Each frame is upscaled xN with PIL LANCZOS and covered by tiles (`--sdxl-tile`, default
+  1024 px; `--sdxl-overlap` 128 px) that go through `StableDiffusionXLImg2ImgPipeline`
+  (SDXL base 1.0 fp16) with `strength = denoise` (default 0.30, effective steps =
+  `steps * denoise`) and are feather-blended back together. The prompt/negative prompt
+  are encoded once per process; the seed is fixed (seed + tile index) to limit flicker.
+  Settings `sdxl_prompt`, `sdxl_negative`, `sdxl_denoise`, `sdxl_steps`, `sdxl_cfg`,
+  `sdxl_tile`, `sdxl_overlap`, `sdxl_seed` flow Settings → PipelineConfig →
+  UpscaleConfig → `EngineStreamRunner(extra_args=...)` and are part of the content
+  fingerprint. Intended as the last pass after a real upscaler (SeedVR2 x4 / RelayVSR
+  x4): it adds crisp texture, it does not invent structure. SD 3.5 Medium/Large are
+  gated on Hugging Face (licence acceptance + token) and are not downloaded automatically.
 - **Streaming engines** (RelayVSR, VOSR 2.0, Kandinsky-6-SR): one long-lived child
   process per pass speaks the framed RGB24 protocol of
   `engines/helpers/engine_stream.py` (`[u32 size][payload]` on stdin/stdout; size 0

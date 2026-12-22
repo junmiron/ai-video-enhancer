@@ -24,6 +24,9 @@ Engines
   vosr       VOSR 2.0 one-step DiT (stateless per frame, x1 / x2).
   kandinsky  Kandinsky-6-SR (x2 / x2.25 / x4); clips of L frames with an
              overlap cross-fade.
+  sdxl       SDXL "HiRes Fix": Lanczos xN then tiled img2img at low denoise
+             (Ultimate SD Upscale style) — a detail/texture pass for a
+             pre-upscaled image, per frame.
 
 Written for this project against the engines' public Python APIs; the engines
 themselves stay in their own folders and licences (Apache-2.0 / MIT).
@@ -672,9 +675,145 @@ def run_kandinsky(a, io: FramedIO) -> None:
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# SDXL "HiRes Fix" (tiled img2img detail pass)
+# ---------------------------------------------------------------------------
+SDXL_DEFAULT_PROMPT = "high detail, crisp texture, sharp focus, natural lighting, photographic"
+SDXL_DEFAULT_NEGATIVE = "blurry, low quality, jpeg artifacts, oversharpened, painting, illustration"
+
+
+def _sdxl_tile_positions(total: int, tile: int, overlap: int) -> list[int]:
+    """Start offsets for tiles of ``tile`` px covering ``total`` px with ``overlap`` px overlap."""
+    if total <= tile:
+        return [0]
+    step = max(1, tile - max(0, overlap))
+    pos = list(range(0, total - tile + 1, step))
+    if pos[-1] != total - tile:
+        pos.append(total - tile)
+    return pos
+
+
+def _sdxl_feather(h: int, w: int, overlap: int) -> np.ndarray:
+    """Separable tile blend weights: 1 inside, a short ramp to 0 at every tile edge."""
+    import numpy as np
+
+    o = max(1, min(int(overlap), h // 2, w // 2))
+    wy = np.ones(h, dtype=np.float32)
+    wx = np.ones(w, dtype=np.float32)
+    ramp = np.linspace(0.05, 1.0, o, dtype=np.float32)
+    wy[:o] = ramp
+    wy[-o:] = ramp[::-1]
+    wx[:o] = ramp
+    wx[-o:] = ramp[::-1]
+    return wy[:, None] * wx[None, :]
+
+
+def run_sdxl(a, io: FramedIO) -> None:
+    """SDXL HiRes Fix: Lanczos xN then tiled img2img at low denoise, per frame.
+
+    Each input frame is upscaled to xN (PIL LANCZOS) and covered by tiles of
+    ``--sdxl-tile`` px (``--sdxl-overlap`` overlap) that go through SDXL img2img
+    with ``--denoise`` strength (Ultimate SD Upscale style); the tiles are
+    feather-blended back together. The prompt is encoded once for the process.
+    """
+    import warnings
+
+    import numpy as np
+    import torch
+    from PIL import Image
+    from diffusers import StableDiffusionXLImg2ImgPipeline
+
+    warnings.filterwarnings("ignore")
+    W, H = a.w, a.h
+    U = max(1, int(a.u or 2))
+    OW, OH = W * U, H * U
+    weights = a.sdxl_dir or os.path.join(os.getcwd(), "sdxl-base")
+    if not os.path.isdir(weights):
+        raise SystemExit(f"SDXL weights not found: {weights}")
+    t0 = time.time()
+    pipe = StableDiffusionXLImg2ImgPipeline.from_pretrained(
+        weights, variant="fp16", torch_dtype=torch.float16, use_safetensors=True, add_watermarker=False,
+    )
+    pipe.set_progress_bar_config(disable=True)
+    pipe.to(a.device)
+    prompt = (a.prompt or "").strip() or SDXL_DEFAULT_PROMPT
+    negative = (a.negative or "").strip() or SDXL_DEFAULT_NEGATIVE
+    denoise = max(0.01, min(0.95, float(a.denoise)))
+    steps = max(1, int(a.steps))
+    cfg = float(a.cfg)
+    tile = max(256, int(a.sdxl_tile))
+    overlap = max(8, int(a.sdxl_overlap))
+    seed = int(a.seed)
+    with torch.inference_mode():
+        pe, npe, pp, npp = pipe.encode_prompt(
+            prompt, prompt_2=None, device=a.device, num_images_per_prompt=1,
+            do_classifier_free_guidance=cfg > 1.0, negative_prompt=negative,
+        )
+    log(
+        f"sdxl ready in {time.time() - t0:.0f}s ({W}x{H} -> {OW}x{OH}, tile {tile} overlap {overlap}, "
+        f"denoise {denoise}, steps {steps}, cfg {cfg}, {a.device})"
+    )
+
+    def run_tile(tile_rgb: np.ndarray, idx: int) -> np.ndarray:
+        th, tw = tile_rgb.shape[:2]
+        ph, pw = (8 - th % 8) % 8, (8 - tw % 8) % 8
+        arr = tile_rgb
+        if ph or pw:  # SDXL needs multiples of 8: pad by edge replication
+            arr = np.pad(arr, ((0, ph), (0, pw), (0, 0)), mode="edge")
+        img = Image.fromarray(np.ascontiguousarray(arr))
+        gen = torch.Generator(device=a.device).manual_seed(seed + idx)
+        with torch.inference_mode():
+            res = pipe(
+                image=img, strength=denoise, num_inference_steps=steps, guidance_scale=cfg,
+                prompt_embeds=pe, negative_prompt_embeds=npe,
+                pooled_prompt_embeds=pp, negative_pooled_prompt_embeds=npp,
+                generator=gen,
+            ).images[0]
+        out = np.asarray(res, dtype=np.uint8)
+        return out[:th, :tw]
+
+    def process(frame: np.ndarray) -> np.ndarray:
+        big = frame
+        if (OW, OH) != (W, H):
+            big = np.asarray(Image.fromarray(frame).resize((OW, OH), Image.LANCZOS), dtype=np.uint8)
+        xs = _sdxl_tile_positions(OW, tile, overlap)
+        ys = _sdxl_tile_positions(OH, tile, overlap)
+        if len(xs) == 1 and len(ys) == 1:
+            return run_tile(big, 0)
+        acc = np.zeros((OH, OW, 3), dtype=np.float32)
+        wsum = np.zeros((OH, OW, 1), dtype=np.float32)
+        idx = 0
+        for y in ys:
+            for x in xs:
+                t = big[y:y + tile, x:x + tile]
+                r = run_tile(t, idx)
+                m = _sdxl_feather(r.shape[0], r.shape[1], overlap)
+                acc[y:y + r.shape[0], x:x + r.shape[1]] += r.astype(np.float32) * m[..., None]
+                wsum[y:y + r.shape[0], x:x + r.shape[1]] += m[..., None]
+                idx += 1
+        return np.clip(acc / np.maximum(wsum, 1e-6), 0, 255).astype(np.uint8)
+
+    n = 0
+    t1 = time.time()
+    while True:
+        msg = io.read_msg()
+        if msg == QUIT:
+            return
+        if msg == END:
+            io.write_end()
+            continue
+        frame = np.frombuffer(msg, dtype=np.uint8).reshape(H, W, 3)
+        out = process(frame)
+        io.write_frame(np.ascontiguousarray(out).tobytes())
+        n += 1
+        if n == 1 or n % 5 == 0:
+            log(f"frame {n} | {n / max(1e-3, time.time() - t1):.2f} fps")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Frame-streaming adapter for the heavy video-SR engines")
-    ap.add_argument("--engine", required=True, choices=["relayvsr", "vosr", "kandinsky", "kandinsky_imagesr"])
+    ap.add_argument("--engine", required=True,
+                    choices=["relayvsr", "vosr", "kandinsky", "kandinsky_imagesr", "sdxl"])
     ap.add_argument("--w", type=int, required=True)
     ap.add_argument("--h", type=int, required=True)
     ap.add_argument("--u", type=int, default=0, help="output scale factor (engine default when 0)")
@@ -699,6 +838,15 @@ def main() -> int:
     ap.add_argument("--vae-backend", dest="vae_backend", default="torch", choices=("split", "torch"),
                     help="KVAE backend; 'torch' is the default because the 'split' compile hits a torch 2.10 inductor assertion")
     ap.add_argument("--eager", action="store_true", help="disable torch.compile (torch._dynamo)")
+    # sdxl (HiRes Fix: Lanczos xN + tiled img2img at low denoise)
+    ap.add_argument("--sdxl-dir", dest="sdxl_dir", default="", help="SDXL base folder (default ./sdxl-base)")
+    ap.add_argument("--denoise", type=float, default=0.30, help="img2img strength (denoise) 0..1")
+    ap.add_argument("--steps", type=int, default=25, help="total img2img steps (effective = steps * denoise)")
+    ap.add_argument("--cfg", type=float, default=5.0)
+    ap.add_argument("--prompt", default="")
+    ap.add_argument("--negative", default="")
+    ap.add_argument("--sdxl-tile", dest="sdxl_tile", type=int, default=1024, help="tile size in px (multiple of 8)")
+    ap.add_argument("--sdxl-overlap", dest="sdxl_overlap", type=int, default=128, help="tile overlap in px")
     a = ap.parse_args()
 
     # frames go to stdout as raw bytes; engine prints are discarded
@@ -718,6 +866,10 @@ def main() -> int:
         run_vosr(a, io)
     elif a.engine == "kandinsky_imagesr":
         run_kandinsky_imagesr(a, io)
+    elif a.engine == "sdxl":
+        if a.u == 0:
+            a.u = 2
+        run_sdxl(a, io)
     else:
         if a.u:
             a.scale = float(a.u)

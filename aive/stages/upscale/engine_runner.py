@@ -58,6 +58,8 @@ ENGINE_SPECS: dict[str, EngineSpec] = {
     "kandinsky_imagesr_x2": EngineSpec("kandinsky_imagesr_x2", "kandinsky_imagesr", 2, "stream"),
     "kandinsky_imagesr_x4": EngineSpec("kandinsky_imagesr_x4", "kandinsky_imagesr", 4, "stream"),
     "ltx25_x2": EngineSpec("ltx25_x2", "ltx", 2, "file"),
+    "sdxl_hires_x2": EngineSpec("sdxl_hires_x2", "sdxl", 2, "stream"),
+    "sdxl_hires_x4": EngineSpec("sdxl_hires_x4", "sdxl", 4, "stream"),
 }
 
 ENGINE_NAMES = tuple(ENGINE_SPECS)
@@ -70,6 +72,7 @@ ENGINE_VENV: dict[str, str] = {
     "kandinsky_imagesr": "kandinsky",
     "ltx": "ltx",
     "audio": "audio",
+    "sdxl": "diffusion",
 }
 
 
@@ -117,6 +120,7 @@ def engine_app_dir(engine: str) -> Path:
         "kandinsky_imagesr": apps / "kandinsky",
         "ltx": apps / "wangp",
         "audio": apps / "audio",
+        "sdxl": apps / "diffusion",
     }[engine]
 
 
@@ -151,6 +155,15 @@ def engine_installed(name: str) -> bool:
         )
     if eng == "ltx":
         return (app / "wgp.py").exists()
+    if eng == "sdxl":
+        sp = engine_python(eng).parent.parent / "Lib" / "site-packages"
+        base = app / "sdxl-base"
+        return (
+            (sp / "diffusers").exists()
+            and (base / "model_index.json").exists()
+            and (base / "unet" / "diffusion_pytorch_model.fp16.safetensors").exists()
+            and (base / "vae" / "diffusion_pytorch_model.fp16.safetensors").exists()
+        )
     return False
 
 
@@ -197,7 +210,8 @@ class EngineStreamRunner:
     process stays alive afterwards for the next segment.
     """
 
-    def __init__(self, model_name: str, width: int, height: int, scale: int | None = None):
+    def __init__(self, model_name: str, width: int, height: int, scale: int | None = None,
+                 extra_args: list[str] | None = None):
         spec = engine_spec(model_name)
         if spec.kind != "stream":
             raise ValueError(f"{model_name} is not a streaming engine")
@@ -219,6 +233,8 @@ class EngineStreamRunner:
         app_dir = engine_app_dir(spec.engine)
         cmd = [str(python), "-u", str(helper), "--engine", spec.engine,
                "--w", str(width), "--h", str(height), "--u", str(self.scale)]
+        if extra_args:
+            cmd += [str(x) for x in extra_args]
         # optional tuning flags, e.g. AIVE_ENGINE_EXTRA_ARGS="--vae-backend torch --eager"
         cmd += os.environ.get("AIVE_ENGINE_EXTRA_ARGS", "").split()
         log.info("Starting %s engine: %dx%d -> %dx%d (%s)", model_name, width, height,

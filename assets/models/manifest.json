@@ -1041,6 +1041,38 @@
       "recommended_for": "DeFormer + adversarial fine-tuning (paper): 12-stem music separation (alternative to Demucs)",
       "notes": "DeFormer (facebook/DeFormer): latent-based music source separation into 12 instrument stems (drums, bass, vocals, piano, ac_guitar, e_guitar, wind, pitched_perc, keys, sitar, sfx, strings), 155.8M params, 4 s windows at 44.1 kHz. An alternative to Demucs for the separate_sr_* audio modes (stems folded into vocals / drums / bass / other; all 12 kept under stems/deformer/). Runs in engines/venv_audio: install with 'python engines/setup_engines.py audio'.",
       "size_bytes": 623319872
+    },
+    {
+      "name": "sdxl_hires_x2",
+      "task": "sr",
+      "kind": "engine",
+      "version": "SDXL base 1.0 fp16 HiRes Fix x2 (engines/venv_diffusion)",
+      "min_vram_gb": 12,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "CreativeML OpenRAIL++-M (SDXL base 1.0) — commercial use permitted with use restrictions",
+      "recommended_for": "HiRes Fix / Ultimate SD Upscale style detail pass: Lanczos x2 then tiled SDXL img2img at low denoise (adds crisp texture while keeping composition)",
+      "notes": "SDXL base 1.0 (fp16, ~7 GB) through diffusers in engines/venv_diffusion: each frame is upscaled x2 (LANCZOS), then covered by tiles (default 1024 px, 128 px overlap) that go through SDXL img2img at low denoise (0.30 default, steps x denoise effective steps) and are feather-blended. Best as the LAST pass after a real upscaler (e.g. SeedVR2 x4 / RelayVSR x4): it adds texture and micro-detail, it does not invent structure. Settings: SDXL HiRes Fix (prompt, negative, denoise, steps, CFG, tile, overlap, seed). Install: python engines/setup_engines.py diffusion. SD 3.5 Medium/Large are gated on Hugging Face (license acceptance + token) and not included.",
+      "size_bytes": 7000000000
+    },
+    {
+      "name": "sdxl_hires_x4",
+      "task": "sr",
+      "kind": "engine",
+      "version": "SDXL base 1.0 fp16 HiRes Fix x4 (engines/venv_diffusion)",
+      "min_vram_gb": 12,
+      "backends": {
+        "tensorrt": false,
+        "cuda": true,
+        "onnx": false
+      },
+      "license": "CreativeML OpenRAIL++-M (SDXL base 1.0) — commercial use permitted with use restrictions",
+      "recommended_for": "HiRes Fix / Ultimate SD Upscale style detail pass: Lanczos x4 then tiled SDXL img2img at low denoise (adds crisp texture while keeping composition)",
+      "notes": "SDXL base 1.0 (fp16, ~7 GB) through diffusers in engines/venv_diffusion: each frame is upscaled x4 (LANCZOS), then covered by tiles (default 1024 px, 128 px overlap) that go through SDXL img2img at low denoise (0.30 default, steps x denoise effective steps) and are feather-blended. Best as the LAST pass after a real upscaler (e.g. SeedVR2 x4 / RelayVSR x4): it adds texture and micro-detail, it does not invent structure. Settings: SDXL HiRes Fix (prompt, negative, denoise, steps, CFG, tile, overlap, seed). Install: python engines/setup_engines.py diffusion. SD 3.5 Medium/Large are gated on Hugging Face (license acceptance + token) and not included.",
+      "size_bytes": 7000000000
     }
   ]
 }

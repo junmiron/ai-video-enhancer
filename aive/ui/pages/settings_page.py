@@ -138,6 +138,71 @@ class SettingsPage(QWidget):
         gl.addLayout(row3)
         lay.addWidget(g)
 
+        # -- SDXL HiRes Fix (tiled img2img detail pass) ------------------------
+        g, gl = _group("SDXL HiRes Fix (tiled img2img detail pass)")
+        sdxl_r1 = QHBoxLayout()
+        sdxl_r1.addWidget(QLabel("Prompt:"))
+        self.sdxl_prompt_edit = QLineEdit()
+        self.sdxl_prompt_edit.setPlaceholderText(
+            "Optional: describe the detail/texture wanted (empty -> 'high detail, crisp texture, sharp focus, "
+            "natural lighting, photographic')"
+        )
+        sdxl_r1.addWidget(self.sdxl_prompt_edit, 1)
+        gl.addLayout(sdxl_r1)
+
+        sdxl_r2 = QHBoxLayout()
+        sdxl_r2.addWidget(QLabel("Negative:"))
+        self.sdxl_negative_edit = QLineEdit()
+        self.sdxl_negative_edit.setPlaceholderText(
+            "Optional: unwanted content (empty -> 'blurry, low quality, jpeg artifacts, oversharpened, painting, illustration')"
+        )
+        sdxl_r2.addWidget(self.sdxl_negative_edit, 1)
+        gl.addLayout(sdxl_r2)
+
+        sdxl_r3 = QHBoxLayout()
+        sdxl_r3.addWidget(QLabel("Denoise:"))
+        self.sdxl_denoise_spin = QDoubleSpinBox()
+        self.sdxl_denoise_spin.setRange(0.05, 0.60)
+        self.sdxl_denoise_spin.setSingleStep(0.05)
+        self.sdxl_denoise_spin.setDecimals(2)
+        self.sdxl_denoise_spin.setValue(0.30)
+        self.sdxl_denoise_spin.setToolTip(
+            "img2img strength: 0.2-0.35 adds crisp texture while keeping composition; higher values change content"
+        )
+        sdxl_r3.addWidget(self.sdxl_denoise_spin)
+        sdxl_r3.addWidget(QLabel("Steps:"))
+        self.sdxl_steps_spin = QSpinBox()
+        self.sdxl_steps_spin.setRange(4, 60)
+        self.sdxl_steps_spin.setValue(25)
+        self.sdxl_steps_spin.setToolTip("Total img2img steps; effective steps = steps x denoise (e.g. 25 x 0.30 ~ 7)")
+        sdxl_r3.addWidget(self.sdxl_steps_spin)
+        sdxl_r3.addWidget(QLabel("CFG:"))
+        self.sdxl_cfg_spin = QDoubleSpinBox()
+        self.sdxl_cfg_spin.setRange(1.0, 10.0)
+        self.sdxl_cfg_spin.setSingleStep(0.5)
+        self.sdxl_cfg_spin.setValue(5.0)
+        sdxl_r3.addWidget(self.sdxl_cfg_spin)
+        sdxl_r3.addWidget(QLabel("Tile:"))
+        self.sdxl_tile_combo = QComboBox()
+        for t in (512, 768, 1024):
+            self.sdxl_tile_combo.addItem(f"{t} px", t)
+        self.sdxl_tile_combo.setCurrentIndex(2)
+        sdxl_r3.addWidget(self.sdxl_tile_combo)
+        sdxl_r3.addWidget(QLabel("Overlap:"))
+        self.sdxl_overlap_spin = QSpinBox()
+        self.sdxl_overlap_spin.setRange(32, 256)
+        self.sdxl_overlap_spin.setSingleStep(32)
+        self.sdxl_overlap_spin.setValue(128)
+        sdxl_r3.addWidget(self.sdxl_overlap_spin)
+        sdxl_r3.addWidget(QLabel("Seed:"))
+        self.sdxl_seed_spin = QSpinBox()
+        self.sdxl_seed_spin.setRange(0, 2_000_000_000)
+        self.sdxl_seed_spin.setValue(42)
+        sdxl_r3.addWidget(self.sdxl_seed_spin)
+        sdxl_r3.addStretch(1)
+        gl.addLayout(sdxl_r3)
+        lay.addWidget(g)
+
         # -- Frame interpolation ----------------------------------------------
         g, gl = _group("Frame interpolation")
         self.fi_cb = QCheckBox("Enable frame interpolation")
@@ -586,7 +651,7 @@ class SettingsPage(QWidget):
         self.fi_mode_combo.currentIndexChanged.connect(lambda: self._sync_fi())
         self.fi_model_combo.currentIndexChanged.connect(lambda: self._sync_quality())
         for w in (
-            self.sr_combo, self.scale_combo, self.sr_pass2_combo, self.scale_pass2_combo,
+            self.sr_combo, self.scale_combo, self.sr_pass2_combo, self.scale_pass2_combo, self.sdxl_tile_combo,
             self.fps_combo, self.mult_combo,
             # fi_model_combo must fire on_settings_changed too so a model pick
             # (e.g. gmfss / m2m) persists immediately instead of being silently
@@ -601,7 +666,8 @@ class SettingsPage(QWidget):
         ):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
         for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin,
-                  self.ws_outpaint_seed_spin):
+                  self.sdxl_denoise_spin, self.sdxl_steps_spin, self.sdxl_cfg_spin, self.sdxl_overlap_spin,
+                  self.sdxl_seed_spin, self.ws_outpaint_seed_spin):
             w.valueChanged.connect(self._on_change)
         for w in (
             self.sr_cb, self.sr_pass2_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
@@ -622,6 +688,8 @@ class SettingsPage(QWidget):
         self.audio_source_edit.textChanged.connect(lambda _t: self._on_change())
         self.audio_browse_btn.clicked.connect(self._browse_audio_source)
         self.ws_outpaint_prompt_edit.textChanged.connect(lambda _t: self._on_change())
+        self.sdxl_prompt_edit.textChanged.connect(lambda _t: self._on_change())
+        self.sdxl_negative_edit.textChanged.connect(lambda _t: self._on_change())
 
     # -- model combos ---------------------------------------------------------
 
@@ -816,6 +884,14 @@ class SettingsPage(QWidget):
                 self.ws_outpaint_res_combo, getattr(s, "widescreen_outpaint_resolution", "auto") or "auto"
             )
             self.ws_outpaint_seed_spin.setValue(int(getattr(s, "widescreen_outpaint_seed", 42) or 42))
+            self.sdxl_prompt_edit.setText(str(getattr(s, "sdxl_prompt", "") or ""))
+            self.sdxl_negative_edit.setText(str(getattr(s, "sdxl_negative", "") or ""))
+            self.sdxl_denoise_spin.setValue(float(getattr(s, "sdxl_denoise", 0.30) or 0.30))
+            self.sdxl_steps_spin.setValue(int(getattr(s, "sdxl_steps", 25) or 25))
+            self.sdxl_cfg_spin.setValue(float(getattr(s, "sdxl_cfg", 5.0) or 5.0))
+            self._set_combo_by_data(self.sdxl_tile_combo, int(getattr(s, "sdxl_tile", 1024) or 1024))
+            self.sdxl_overlap_spin.setValue(int(getattr(s, "sdxl_overlap", 128) or 128))
+            self.sdxl_seed_spin.setValue(int(getattr(s, "sdxl_seed", 42) or 42))
 
             self.face_cb.setChecked(bool(getattr(s, "face_enabled", False)))
             # Unknown/removed model names (e.g. from an older settings file) fall back to the default.
@@ -916,6 +992,14 @@ class SettingsPage(QWidget):
             "widescreen_outpaint_prompt": self.ws_outpaint_prompt_edit.text().strip(),
             "widescreen_outpaint_resolution": self.ws_outpaint_res_combo.currentData() or "auto",
             "widescreen_outpaint_seed": int(self.ws_outpaint_seed_spin.value()),
+            "sdxl_prompt": self.sdxl_prompt_edit.text().strip(),
+            "sdxl_negative": self.sdxl_negative_edit.text().strip(),
+            "sdxl_denoise": float(self.sdxl_denoise_spin.value()),
+            "sdxl_steps": int(self.sdxl_steps_spin.value()),
+            "sdxl_cfg": float(self.sdxl_cfg_spin.value()),
+            "sdxl_tile": int(self.sdxl_tile_combo.currentData() or 1024),
+            "sdxl_overlap": int(self.sdxl_overlap_spin.value()),
+            "sdxl_seed": int(self.sdxl_seed_spin.value()),
             "face_enabled": bool(self.face_cb.isChecked()),
             "face_model": self.face_model_combo.currentData(),
             "face_fidelity": float(self.face_fidelity_spin.value()),

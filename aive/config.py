@@ -63,6 +63,15 @@ class Settings:
     sr_model: str = "shufflecugan_x2"  # registry name (task=sr)
     sr_scale: int | None = None  # target output scale; None -> model's native scale
     sr_passes: list = field(default_factory=list)  # list of {"model": str, "scale": int} for staged multi-pass SR
+    # SDXL "HiRes Fix" detail pass (tiled img2img at low denoise)
+    sdxl_prompt: str = ""
+    sdxl_negative: str = ""
+    sdxl_denoise: float = 0.30
+    sdxl_steps: int = 25
+    sdxl_cfg: float = 5.0
+    sdxl_tile: int = 1024
+    sdxl_overlap: int = 128
+    sdxl_seed: int = 42
 
     # Artifact QA / restore (M4) — design.md §4.4 user controls
     qa_enabled: bool = True
