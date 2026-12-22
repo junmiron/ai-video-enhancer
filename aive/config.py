@@ -93,6 +93,10 @@ class Settings:
     widescreen_mode: str = "anamorphic_smart"  # anamorphic_smart | ambient_fill | generative_outpaint
     widescreen_center_safe: float = 0.60
     widescreen_blur: int = 45
+    # ltx_outpaint mode (LTX-2.5 22B + In-Outpainting IC-LoRA through WanGP)
+    widescreen_outpaint_resolution: str = "auto"  # auto | 1280x704 | 1536x640 | ...
+    widescreen_outpaint_prompt: str = ""  # optional prompt for the generated wings
+    widescreen_outpaint_seed: int = 42
 
     # Face restoration (codeformer | gfp_transformer — see aive/stages/face/models.py)
     face_enabled: bool = False

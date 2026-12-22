@@ -63,7 +63,9 @@ output on top.
   strength slider (1.0 = full model output), official checkpoints loaded strictly.
 - **Widescreen expansion** (4:3 / 1:1 / vertical → 16:9 or 21:9): smart anamorphic
   (exact 1:1 centre plateau, geometry-capped, smooth edge stretch), ambient
-  outfill (blurred dimmed wings) or mirror outfill (reflected wings, feathered seam).
+  outfill (blurred dimmed wings), mirror outfill (reflected wings, feathered seam) or
+  generative outpainting with LTX-2.5 22B + the In-Outpainting IC-LoRA through WanGP
+  (~22.5 GiB VRAM at 1280x704 on a 32 GB card).
 - **2D-to-3D stereoscopy** (with the depth pass): DIBR left/right views →
   Half/Full SBS, Half/Full Over-Under or Red-Cyan anaglyph (Dubois / half-colour),
   adjustable separation and convergence, Telea/edge-fill disocclusion inpainting.

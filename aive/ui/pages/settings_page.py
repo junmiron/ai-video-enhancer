@@ -261,8 +261,41 @@ class SettingsPage(QWidget):
         self.ws_mode_combo.addItem("Smart Anamorphic (1:1 centre plateau + edge stretch)", "anamorphic_smart")
         self.ws_mode_combo.addItem("Ambient Outfill (edge-matched blur wings)", "ambient_fill")
         self.ws_mode_combo.addItem("Mirror Outfill (reflected wings, feathered seam)", "generative_outpaint")
+        self.ws_mode_combo.addItem(
+            "Generative Outpaint — LTX-2.5 In-Outpainting IC-LoRA (WanGP, slow, needs LTX engine)",
+            "ltx_outpaint",
+        )
         ws_r2.addWidget(self.ws_mode_combo, 1)
         gl.addLayout(ws_r2)
+
+        ws_r3 = QHBoxLayout()
+        ws_r3.addWidget(QLabel("Outpaint prompt:"))
+        self.ws_outpaint_prompt_edit = QLineEdit()
+        self.ws_outpaint_prompt_edit.setPlaceholderText(
+            "Optional: describe only the new wings (e.g. 'a sunlit room continuing the wall and shelf'); "
+            "leave empty for a neutral continuation prompt"
+        )
+        ws_r3.addWidget(self.ws_outpaint_prompt_edit, 1)
+        gl.addLayout(ws_r3)
+
+        ws_r4 = QHBoxLayout()
+        ws_r4.addWidget(QLabel("Outpaint canvas:"))
+        self.ws_outpaint_res_combo = QComboBox()
+        self.ws_outpaint_res_combo.addItem("Auto (~1 MP for the aspect)", "auto")
+        for res in ("1280x704", "1536x640", "1280x960", "1024x1024", "704x1280"):
+            self.ws_outpaint_res_combo.addItem(res, res)
+        self.ws_outpaint_res_combo.setToolTip(
+            "LTX generation canvas for ltx_outpaint (multiples of 64, ~1 MP). Measured ~22.5 GiB VRAM at 1280x704 "
+            "with the model kept in VRAM (WanGP profile 1). The result is downscaled to the stage's target size."
+        )
+        ws_r4.addWidget(self.ws_outpaint_res_combo)
+        ws_r4.addWidget(QLabel("Seed:"))
+        self.ws_outpaint_seed_spin = QSpinBox()
+        self.ws_outpaint_seed_spin.setRange(0, 2_000_000_000)
+        self.ws_outpaint_seed_spin.setValue(42)
+        ws_r4.addWidget(self.ws_outpaint_seed_spin)
+        ws_r4.addStretch(1)
+        gl.addLayout(ws_r4)
         lay.addWidget(g)
 
         # -- Face restoration -------------------------------------------------
@@ -561,13 +594,14 @@ class SettingsPage(QWidget):
             self.fi_model_combo, self.quality_combo, self.depth_combo,
             self.depth_out_combo, self.container_combo, self.codec_combo,
             self.order_combo, self.backend_combo,
-            self.ws_aspect_combo, self.ws_mode_combo, self.stereo_format_combo,
+            self.ws_aspect_combo, self.ws_mode_combo, self.ws_outpaint_res_combo, self.stereo_format_combo,
             self.face_model_combo, self.hdr_peak_combo,
             self.audio_mode_combo, self.audio_denoise_combo,
             self.audio_sr_model_combo, self.audio_sr_steps_combo, self.audio_separator_combo,
         ):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
-        for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin):
+        for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin,
+                  self.ws_outpaint_seed_spin):
             w.valueChanged.connect(self._on_change)
         for w in (
             self.sr_cb, self.sr_pass2_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
@@ -587,6 +621,7 @@ class SettingsPage(QWidget):
         self.models_btn.clicked.connect(self.models_requested.emit)
         self.audio_source_edit.textChanged.connect(lambda _t: self._on_change())
         self.audio_browse_btn.clicked.connect(self._browse_audio_source)
+        self.ws_outpaint_prompt_edit.textChanged.connect(lambda _t: self._on_change())
 
     # -- model combos ---------------------------------------------------------
 
@@ -776,6 +811,11 @@ class SettingsPage(QWidget):
             self.ws_cb.setChecked(bool(getattr(s, "widescreen_enabled", False)))
             self._set_combo_by_data(self.ws_aspect_combo, getattr(s, "widescreen_target_aspect", "16:9"))
             self._set_combo_by_data(self.ws_mode_combo, getattr(s, "widescreen_mode", "anamorphic_smart"))
+            self.ws_outpaint_prompt_edit.setText(str(getattr(s, "widescreen_outpaint_prompt", "") or ""))
+            self._set_combo_by_data(
+                self.ws_outpaint_res_combo, getattr(s, "widescreen_outpaint_resolution", "auto") or "auto"
+            )
+            self.ws_outpaint_seed_spin.setValue(int(getattr(s, "widescreen_outpaint_seed", 42) or 42))
 
             self.face_cb.setChecked(bool(getattr(s, "face_enabled", False)))
             # Unknown/removed model names (e.g. from an older settings file) fall back to the default.
@@ -873,6 +913,9 @@ class SettingsPage(QWidget):
             "widescreen_enabled": bool(self.ws_cb.isChecked()),
             "widescreen_target_aspect": self.ws_aspect_combo.currentData(),
             "widescreen_mode": self.ws_mode_combo.currentData(),
+            "widescreen_outpaint_prompt": self.ws_outpaint_prompt_edit.text().strip(),
+            "widescreen_outpaint_resolution": self.ws_outpaint_res_combo.currentData() or "auto",
+            "widescreen_outpaint_seed": int(self.ws_outpaint_seed_spin.value()),
             "face_enabled": bool(self.face_cb.isChecked()),
             "face_model": self.face_model_combo.currentData(),
             "face_fidelity": float(self.face_fidelity_spin.value()),

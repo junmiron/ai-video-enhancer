@@ -21,6 +21,11 @@ Supported Expansion Modes:
    the frame, with a feathered seam blend at the border.  This is a reflection,
    **not** a generative model and it has no optical-flow temporal propagation
    (earlier docstrings claimed both).
+4. **ltx_outpaint** — real generative outpainting: the clip is expanded to the
+   target aspect with LTX-2.5 22B + the In-Outpainting IC-LoRA through WanGP
+   (``outpaint.py`` / ``engines/helpers/engine_outpaint.py``, whole clip in
+   ~2 s windows).  Output frames are downscaled to the stage's target dimensions;
+   needs ``python engines/setup_engines.py ltx``.
 """
 from __future__ import annotations
 
@@ -52,6 +57,11 @@ class WidescreenConfig:
     mode: str = "anamorphic_smart"  # anamorphic_smart | ambient_fill | generative_outpaint
     center_safe_ratio: float = 0.60  # requested 1:1 centre fraction (capped by geometry, see anamorphic_plan)
     ambient_blur: int = 45  # for ambient fill: Gaussian blur kernel size (odd integer)
+    # ltx_outpaint (generative, LTX-2.5 22B + In-Outpainting IC-LoRA via WanGP)
+    outpaint_resolution: str = "auto"  # auto | 1280x704 | 1536x640 | 1280x960 | 1024x1024 | 704x1280
+    outpaint_prompt: str = ""  # optional prompt for the generated regions (empty -> neutral prompt)
+    outpaint_seed: int = 42
+    outpaint_window_frames: int = 49  # frames per WanGP window (8k+1; 49 = ~2 s at 24 fps)
 
     def aspect_value(self) -> float:
         if self.target_aspect == "16:9":
@@ -314,6 +324,9 @@ class WidescreenStage(Stage):
             return
 
         mode = self.cfg.mode
+        if mode == "ltx_outpaint":
+            yield from self._ltx_outpaint(frames, ctx, target_w, target_h, aspect)
+            return
         pad_left = (target_w - ctx.width) // 2
         pad_right = target_w - ctx.width - pad_left
 
@@ -342,6 +355,34 @@ class WidescreenStage(Stage):
             else:  # mode id kept for settings compatibility: mirror outfill
                 out = mirror_outfill_frame(frame, target_w, target_h, pad_left, pad_right)
             yield out
+
+    def _ltx_outpaint(
+        self,
+        frames: Iterator[np.ndarray],
+        ctx: StageContext,
+        target_w: int,
+        target_h: int,
+        aspect: float,
+    ) -> Iterator[np.ndarray]:
+        """Generative expansion through WanGP (LTX-2.5 22B + In-Outpainting IC-LoRA)."""
+        from .outpaint import outpaint_frames  # lazy: keeps WanGP helper imports out of the UI
+
+        out = outpaint_frames(
+            frames,
+            width=ctx.width,
+            height=ctx.height,
+            target_w=target_w,
+            target_h=target_h,
+            aspect=aspect,
+            resolution=self.cfg.outpaint_resolution,
+            prompt=self.cfg.outpaint_prompt,
+            seed=self.cfg.outpaint_seed,
+            window_frames=self.cfg.outpaint_window_frames,
+            ctl=ctx.control,
+        )
+        for frame in out:
+            check_control(ctx.control)
+            yield frame
 
     def unload(self) -> None:
         """Nothing resident."""

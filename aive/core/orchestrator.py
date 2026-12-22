@@ -100,6 +100,9 @@ class PipelineConfig:
     widescreen_mode: str = "anamorphic_smart"  # anamorphic_smart | ambient_fill | generative_outpaint
     widescreen_center_safe: float = 0.60
     widescreen_blur: int = 45
+    widescreen_outpaint_resolution: str = "auto"  # ltx_outpaint canvas: auto | WxH
+    widescreen_outpaint_prompt: str = ""
+    widescreen_outpaint_seed: int = 42
 
     # Face restoration
     face_enabled: bool = False
@@ -170,6 +173,9 @@ class PipelineConfig:
             widescreen_mode=s.widescreen_mode,
             widescreen_center_safe=s.widescreen_center_safe,
             widescreen_blur=s.widescreen_blur,
+            widescreen_outpaint_resolution=getattr(s, "widescreen_outpaint_resolution", "auto") or "auto",
+            widescreen_outpaint_prompt=getattr(s, "widescreen_outpaint_prompt", "") or "",
+            widescreen_outpaint_seed=int(getattr(s, "widescreen_outpaint_seed", 42) or 42),
             face_enabled=s.face_enabled,
             face_model=s.face_model,
             face_fidelity=s.face_fidelity,
@@ -265,6 +271,9 @@ class PipelineConfig:
             mode=self.widescreen_mode,
             center_safe_ratio=self.widescreen_center_safe,
             ambient_blur=self.widescreen_blur,
+            outpaint_resolution=self.widescreen_outpaint_resolution,
+            outpaint_prompt=self.widescreen_outpaint_prompt,
+            outpaint_seed=self.widescreen_outpaint_seed,
         )
 
     def face_config(self):

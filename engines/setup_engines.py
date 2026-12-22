@@ -273,6 +273,10 @@ def install_kandinsky(with_weights: bool) -> None:
         run([str(vp), "-c", code], cwd=app, env=env)
 
 
+LTX_LORA_HF = "DeepBeepMeep/LTX-2"
+LTX_OUTPAINT_LORA = "ltx-2.3-22b-ic-lora-in-outpainting-0.9.safetensors"
+
+
 def install_ltx(with_weights: bool) -> None:
     vp = ensure_venv("ltx", "3.11")
     pip("ltx", "torch==2.10.0", "torchvision==0.25.0", "torchaudio==2.10.0", index=TORCH_CU130)
@@ -282,6 +286,16 @@ def install_ltx(with_weights: bool) -> None:
     run([find_uv(), "pip", "install", "--python", str(vp), "triton-windows>=3.6,<3.7"], check=False)
     if with_weights:
         log("ltx: WanGP downloads the LTX-2.5 model files itself on the first upscale run")
+        # In-Outpainting IC-LoRA used by the widescreen ltx_outpaint mode (WanGP lora_dir "ltx2")
+        lora_dir = app / "loras" / "ltx2"
+        lora_dir.mkdir(parents=True, exist_ok=True)
+        env = uv_env()
+        env["HF_HOME"] = str(app / "hf")
+        code = (
+            "from huggingface_hub import hf_hub_download\n"
+            f"print('ok', hf_hub_download({LTX_LORA_HF!r}, {LTX_OUTPAINT_LORA!r}, local_dir={str(lora_dir)!r}))\n"
+        )
+        run([str(vp), "-c", code], cwd=app, env=env)
 
 
 def install_audio(with_weights: bool) -> None:
