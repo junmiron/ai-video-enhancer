@@ -1,10 +1,19 @@
-"""Home workspace: media tabs (Video / Audio / Image), drop zone, queue table,
-template cards, Analyze & suggest, extras toggles and the first-run card.
+"""Home workspace: pick files, set the options for the media kind, run.
 
-Home is the one place to set up a job: pick a file, pick a template (preset), let
-Analyze & suggest propose technical improvements, toggle the extras, hit Enhance.
-All controls write the same :class:`aive.config.Settings` fields as the Advanced
-(Settings) page — one source of truth.
+Three media tabs (Video / Audio / Image), each = drop zone + queue + Analyze & suggest +
+the options for that media kind:
+
+* **Video** — the full Advanced options embedded (presets + every stage group except About):
+  upscale passes, SDXL HiRes Fix, temporal stability, interpolation, artifact QA,
+  widescreen, face, depth / 3D, output, audio, advanced, inference backend.
+* **Audio** — the compact audio panel (enable, output format, mode, denoiser, separator,
+  AudioSR model + steps, Overtone variant + steps); only the selected mode's options stay
+  enabled, the rest is greyed out.
+* **Image** — the image-relevant Advanced groups (upscale, SDXL HiRes Fix, artifact QA,
+  widescreen, face, image output) with the image presets in the preset combo.
+
+All controls write the same :class:`aive.config.Settings` fields as the Advanced page —
+one source of truth (the main window applies the collected patch and reloads both views).
 """
 from __future__ import annotations
 
@@ -15,10 +24,8 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QButtonGroup,
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -37,8 +44,9 @@ from PySide6.QtWidgets import (
 )
 
 from ...stages.ingest import AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS, media_kind
-from ..presets import PRESETS, template_keys
+from ..presets import template_keys
 from ..theme import ACCENT, DIM, ERR, OK, WARN
+from .settings_page import GROUP_ABOUT, IMAGE_GROUPS, SettingsPage, audio_mode_gates
 
 _KINDS = ("video", "audio", "image")
 _KIND_LABELS = {"video": "Video", "audio": "Audio", "image": "Image / photo"}
@@ -58,15 +66,6 @@ _STATUS_COLORS = {
     "cancelled": DIM,
 }
 
-#: Audio enhancement modes offered on the Home audio extras row.
-_AUDIO_MODES = (
-    ("Denoise + 48 kHz", "denoise_upsample48k"),
-    ("Denoise only", "denoise"),
-    ("Upsample 48 kHz", "upsample48k"),
-    ("Loudness (loudnorm)", "loudnorm"),
-    ("AudioSR (stems)", "separate_sr_remix"),
-    ("Overtone restore (48 kHz)", "overtone"),
-)
 #: Full audio mode list for the Audio tab (same values/labels as the Advanced page).
 _AUDIO_FULL_MODES = (
     ("Denoise (RNNoise neural)", "denoise"),
@@ -78,7 +77,6 @@ _AUDIO_FULL_MODES = (
     ("Overtone — 48 kHz stereo bandwidth extension (codec restoration)", "overtone"),
 )
 _AUDIO_OUT_FORMATS = ("m4a", "flac", "wav", "mp3", "opus")
-_IMAGE_OUT_FORMATS = ("png", "jpeg", "webp")
 
 
 def is_video(path: str | os.PathLike) -> bool:
@@ -160,7 +158,7 @@ class DropZone(QFrame):
 
 
 class HomePage(QWidget):
-    """Home workspace: media tabs, queue, templates, suggestions, extras."""
+    """Home workspace: media tabs, queue, per-kind options, suggestions."""
 
     files_requested = Signal(list)          # browse/drop -> main window adds to queue
     enhance_all_clicked = Signal()
@@ -168,10 +166,11 @@ class HomePage(QWidget):
     clear_finished_clicked = Signal()
     get_started_clicked = Signal()          # first-run: download default models
     make_sample_clicked = Signal()
-    template_selected = Signal(str)         # template card clicked (preset key)
+    preset_selected = Signal(str)           # embedded preset combo picked a key
+    options_changed = Signal()              # a control in the embedded options page changed
     analyze_requested = Signal(str)         # analyze this path
     suggestions_applied = Signal(dict)      # field updates from checked suggestions
-    settings_patch = Signal(dict)           # extras / output-format controls changed
+    settings_patch = Signal(dict)           # audio-panel controls changed
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -180,7 +179,6 @@ class HomePage(QWidget):
         self._visible: list[dict] = []
         self._kind = "video"
         self._suggestions: list = []
-        self._template_buttons: dict[str, QPushButton] = {}
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 14, 18, 10)
@@ -221,20 +219,6 @@ class HomePage(QWidget):
         self.table.setMaximumHeight(150)
         lay.addWidget(self.table)
 
-        # Template cards (rebuilt per media tab; the Audio tab shows the full audio
-        # options instead of templates).
-        self.tpl_head = QLabel("Template — click to apply")
-        self.tpl_head.setProperty("role", "dim")
-        lay.addWidget(self.tpl_head)
-        self.templates_wrap = QWidget()
-        self.templates_grid = QGridLayout(self.templates_wrap)
-        self.templates_grid.setContentsMargins(0, 0, 0, 0)
-        self.templates_grid.setHorizontalSpacing(8)
-        self.templates_grid.setVerticalSpacing(8)
-        self._template_group = QButtonGroup(self)
-        self._template_group.setExclusive(True)
-        lay.addWidget(self.templates_wrap)
-
         # Analyze & suggest.
         an_row = QHBoxLayout()
         self.analyze_btn = QPushButton("Analyze & suggest")
@@ -269,80 +253,81 @@ class HomePage(QWidget):
         lay.addWidget(sug_scroll)
         self.sug_scroll.hide()
 
-        # Extras (same fields as the Advanced page).
-        self.extras_box = QWidget()
-        ex = QGridLayout(self.extras_box)
-        ex.setContentsMargins(0, 0, 0, 0)
-        ex.setHorizontalSpacing(12)
-        ex.setVerticalSpacing(4)
-        self.face_cb = QCheckBox("Face restoration")
-        self.face_temporal_cb = QCheckBox("temporal-stable")
-        self.face_temporal_cb.setToolTip("Track faces across frames: pre-clean, anchor blend, temporal smooth.")
-        self.audio_cb = QCheckBox("Audio improvements")
-        self.audio_mode_combo = QComboBox()
-        for label, mode in _AUDIO_MODES:
-            self.audio_mode_combo.addItem(label, mode)
-        self._compact_combo(self.audio_mode_combo, 12)
-        self.widescreen_cb = QCheckBox("Widescreen")
-        self.stereo_cb = QCheckBox("3D stereoscopy")
-        self.depth_cb = QCheckBox("Depth map")
-        ex.addWidget(self.face_cb, 0, 0)
-        ex.addWidget(self.face_temporal_cb, 0, 1)
-        ex.addWidget(self.audio_cb, 1, 0)
-        ex.addWidget(self.audio_mode_combo, 1, 1)
-        ex.addWidget(self.widescreen_cb, 2, 0)
-        ex.addWidget(self.stereo_cb, 2, 1)
-        ex.addWidget(self.depth_cb, 2, 2)
-        ex.setColumnStretch(3, 1)
-        lay.addWidget(self.extras_box)
+        # -- per-kind options (scrollable) ----------------------------------------
+        self.options_scroll = QScrollArea()
+        self.options_scroll.setWidgetResizable(True)
+        self.options_scroll.setFrameShape(QFrame.NoFrame)
+        opts = QWidget()
+        self._opts_lay = QVBoxLayout(opts)
+        self._opts_lay.setContentsMargins(0, 0, 8, 0)
+        self._opts_lay.setSpacing(8)
 
-        # Audio tab: the full audio options (same fields/labels as the Advanced page).
+        # Video tab: the full Advanced options (every group except About), video presets.
+        self.video_options = SettingsPage(scroll=False, preset_keys=template_keys("video"))
+        self.video_options.set_visible_groups(
+            [t for t in self.video_options.group_titles() if t != GROUP_ABOUT]
+        )
+        self._opts_lay.addWidget(self.video_options)
+
+        # Audio tab: the compact audio panel (only the selected mode's options enabled).
+        self.audio_box = QWidget()
+        self.audio_box.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        ab = QVBoxLayout(self.audio_box)
+        ab.setContentsMargins(0, 0, 0, 0)
+        ab.setSpacing(8)
+        a_hint = QLabel(
+            "Audio files skip the video stages: only the audio options below and the output format "
+            "apply. Pick a mode to enable its options — the rows of other modes are greyed out."
+        )
+        a_hint.setProperty("role", "dim")
+        a_hint.setWordWrap(True)
+        a_hint.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        a_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+        a_hint.setMinimumWidth(40)
+        # a word-wrapped QLabel reports a huge preferred height; cap it (<= 3 lines at the panel width)
+        a_hint.setMaximumHeight(64)
+        ab.addWidget(a_hint)
         self.audio_panel = QWidget()
         ap = QGridLayout(self.audio_panel)
         ap.setContentsMargins(0, 0, 0, 0)
         ap.setHorizontalSpacing(8)
         ap.setVerticalSpacing(6)
-        a_hint = QLabel(
-            "Audio files skip the video stages: only the audio enhancement below and the output "
-            "format apply. Leave enhancement off to just convert the format."
-        )
-        a_hint.setProperty("role", "dim")
-        a_hint.setWordWrap(True)
-        a_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        a_hint.setMinimumWidth(40)
-        ap.addWidget(a_hint, 0, 0, 1, 4)
         self.audio_enh_cb = QCheckBox("Enhance the audio")
         self.audio_enh_cb.setToolTip(
             "Denoise / 48 kHz upsampling / loudness normalisation (FFmpeg) or stem separation + "
             "AudioSR super-resolution (engine)."
         )
-        ap.addWidget(self.audio_enh_cb, 1, 0, 1, 2)
-        ap.addWidget(QLabel("Output:"), 1, 2)
+        ap.addWidget(self.audio_enh_cb, 0, 0, 1, 2)
+        self.aud_output_lbl = QLabel("Output:")
+        ap.addWidget(self.aud_output_lbl, 0, 2)
         self.audio_fmt_combo = QComboBox()
         for f in _AUDIO_OUT_FORMATS:
             self.audio_fmt_combo.addItem(f, f)
         self.audio_fmt_combo.setToolTip("Output file format (m4a = AAC 256k, mp3 = 320k, wav = 24-bit, flac, opus).")
         self._compact_combo(self.audio_fmt_combo, 5)
-        ap.addWidget(self.audio_fmt_combo, 1, 3)
-        ap.addWidget(QLabel("Mode:"), 2, 0)
+        ap.addWidget(self.audio_fmt_combo, 0, 3)
+        self.aud_mode_lbl = QLabel("Mode:")
+        ap.addWidget(self.aud_mode_lbl, 1, 0)
         self.audio_full_mode_combo = QComboBox()
         for label, mode in _AUDIO_FULL_MODES:
             self.audio_full_mode_combo.addItem(label, mode)
         self.audio_full_mode_combo.setToolTip(
-            "The last two modes run Demucs/DeFormer stem separation then AudioSR (48 kHz super-resolution "
-            "on every stem) in engines/venv_audio. remix sums the stems back to stereo; multichannel writes "
-            "the stems as 4 channel pairs (7.1 order)."
+            "The two 'Separate stems' modes run Demucs/DeFormer stem separation then AudioSR "
+            "(48 kHz super-resolution on every stem) in engines/venv_audio. remix sums the stems "
+            "back to stereo; multichannel writes the stems as 4 channel pairs (7.1 order)."
         )
         self._compact_combo(self.audio_full_mode_combo, 22)
-        ap.addWidget(self.audio_full_mode_combo, 2, 1, 1, 3)
-        ap.addWidget(QLabel("Denoiser:"), 3, 0)
+        ap.addWidget(self.audio_full_mode_combo, 1, 1, 1, 3)
+        self.aud_denoise_lbl = QLabel("Denoiser:")
+        ap.addWidget(self.aud_denoise_lbl, 2, 0)
         self.audio_denoise_combo = QComboBox()
         self.audio_denoise_combo.addItem("RNNoise — gentle", "rnnoise_sh")
         self.audio_denoise_combo.addItem("RNNoise — stronger", "rnnoise_mp")
         self.audio_denoise_combo.addItem("FFmpeg afftdn (no model)", "afftdn")
         self._compact_combo(self.audio_denoise_combo, 12)
-        ap.addWidget(self.audio_denoise_combo, 3, 1)
-        ap.addWidget(QLabel("Separator:"), 3, 2)
+        ap.addWidget(self.audio_denoise_combo, 2, 1)
+        self.aud_sep_lbl = QLabel("Separator:")
+        ap.addWidget(self.aud_sep_lbl, 2, 2)
         self.audio_separator_combo = QComboBox()
         self.audio_separator_combo.addItem("Demucs htdemucs (4 stems)", "demucs")
         self.audio_separator_combo.addItem("DeFormer-M (12 stems → 4 groups)", "deformer_m")
@@ -354,22 +339,25 @@ class HomePage(QWidget):
             "other). DeFormer (facebook/DeFormer, weights CC-BY-NC 4.0): 12 stems folded into the same 4 groups."
         )
         self._compact_combo(self.audio_separator_combo, 14)
-        ap.addWidget(self.audio_separator_combo, 3, 3)
-        ap.addWidget(QLabel("AudioSR model:"), 4, 0)
+        ap.addWidget(self.audio_separator_combo, 2, 3)
+        self.aud_srmodel_lbl = QLabel("AudioSR model:")
+        ap.addWidget(self.aud_srmodel_lbl, 3, 0)
         self.audio_sr_model_combo = QComboBox()
         self.audio_sr_model_combo.addItem("basic — music / general (48 kHz)", "basic")
         self.audio_sr_model_combo.addItem("speech — voice only", "speech")
         self.audio_sr_model_combo.addItem("none — separate + 48 kHz resample only", "none")
         self._compact_combo(self.audio_sr_model_combo, 12)
-        ap.addWidget(self.audio_sr_model_combo, 4, 1)
-        ap.addWidget(QLabel("Steps:"), 4, 2)
+        ap.addWidget(self.audio_sr_model_combo, 3, 1)
+        self.aud_srsteps_lbl = QLabel("Steps:")
+        ap.addWidget(self.aud_srsteps_lbl, 3, 2)
         self.audio_sr_steps_combo = QComboBox()
         for _st in (25, 50, 100, 200):
             self.audio_sr_steps_combo.addItem(str(_st), _st)
         self.audio_sr_steps_combo.setToolTip("AudioSR DDIM steps (more = slower, slightly better).")
         self._compact_combo(self.audio_sr_steps_combo, 5)
-        ap.addWidget(self.audio_sr_steps_combo, 4, 3)
-        ap.addWidget(QLabel("Overtone:"), 5, 0)
+        ap.addWidget(self.audio_sr_steps_combo, 3, 3)
+        self.aud_overtone_lbl = QLabel("Overtone:")
+        ap.addWidget(self.aud_overtone_lbl, 4, 0)
         self.audio_overtone_variant_combo = QComboBox()
         self.audio_overtone_variant_combo.addItem("base — 30.8M, best quality", "base")
         self.audio_overtone_variant_combo.addItem("small — 18.7M, faster", "small")
@@ -378,35 +366,29 @@ class HomePage(QWidget):
             "to 48 kHz in 2 flow-matching steps (mrfakename/overtone, Apache-2.0; experimental release)."
         )
         self._compact_combo(self.audio_overtone_variant_combo, 12)
-        ap.addWidget(self.audio_overtone_variant_combo, 5, 1)
-        ap.addWidget(QLabel("Steps:"), 5, 2)
+        ap.addWidget(self.audio_overtone_variant_combo, 4, 1)
+        self.aud_overtone_steps_lbl = QLabel("Steps:")
+        ap.addWidget(self.aud_overtone_steps_lbl, 4, 2)
         self.audio_overtone_steps_combo = QComboBox()
         for _st in (1, 2, 4, 8):
             self.audio_overtone_steps_combo.addItem(str(_st), _st)
         self.audio_overtone_steps_combo.setToolTip("Overtone flow-matching steps (2 = the model's default).")
         self._compact_combo(self.audio_overtone_steps_combo, 5)
-        ap.addWidget(self.audio_overtone_steps_combo, 5, 3)
+        ap.addWidget(self.audio_overtone_steps_combo, 4, 3)
         ap.setColumnStretch(1, 1)
         ap.setColumnStretch(3, 1)
-        lay.addWidget(self.audio_panel)
+        ab.addWidget(self.audio_panel)
+        self._opts_lay.addWidget(self.audio_box)
 
-        self.image_opts = QWidget()
-        io = QHBoxLayout(self.image_opts)
-        io.setContentsMargins(0, 0, 0, 0)
-        io.addWidget(QLabel("Image output:"))
-        self.image_fmt_combo = QComboBox()
-        for f in _IMAGE_OUT_FORMATS:
-            self.image_fmt_combo.addItem(f, f)
-        io.addWidget(self.image_fmt_combo)
-        io.addWidget(QLabel("Quality:"))
-        self.image_quality_spin = QDoubleSpinBox()
-        self.image_quality_spin.setRange(1, 100)
-        self.image_quality_spin.setDecimals(0)
-        self.image_quality_spin.setSingleStep(1)
-        self.image_quality_spin.setValue(95)
-        io.addWidget(self.image_quality_spin)
-        io.addStretch(1)
-        lay.addWidget(self.image_opts)
+        # Image tab: the image-relevant Advanced groups, image presets in the combo.
+        self.image_options = SettingsPage(
+            scroll=False, preset_keys=template_keys("image"), groups=IMAGE_GROUPS
+        )
+        self._opts_lay.addWidget(self.image_options)
+        self._opts_lay.addStretch(1)
+
+        self.options_scroll.setWidget(opts)
+        lay.addWidget(self.options_scroll, 1)
 
         # Action row.
         btns = QHBoxLayout()
@@ -429,7 +411,7 @@ class HomePage(QWidget):
         fr_title = QLabel("Welcome — get your models ready")
         fr_title.setProperty("role", "big")
         fr_text = QLabel(
-            "The default models for the current template will be downloaded once (cached afterwards). "
+            "The default models for the current preset will be downloaded once (cached afterwards). "
             "TensorRT engines build automatically at first use of each model."
         )
         fr_text.setWordWrap(True)
@@ -454,18 +436,15 @@ class HomePage(QWidget):
         self.first_run.hide()
         lay.addWidget(self.first_run)
 
-        # Wiring for the controls (never while loading settings).
-        for cb in (self.face_cb, self.face_temporal_cb, self.audio_cb, self.widescreen_cb,
-                   self.stereo_cb, self.depth_cb):
-            cb.toggled.connect(self._on_extra_toggled)
-        self.audio_mode_combo.currentIndexChanged.connect(self._on_extra_toggled)
-        self.image_fmt_combo.currentIndexChanged.connect(self._on_extra_toggled)
-        self.image_quality_spin.valueChanged.connect(self._on_extra_toggled)
+        # Wiring (never while loading settings).
         self.audio_enh_cb.toggled.connect(self._on_audio_panel_changed)
         for _cb in (self.audio_full_mode_combo, self.audio_denoise_combo, self.audio_separator_combo,
                     self.audio_sr_model_combo, self.audio_sr_steps_combo, self.audio_fmt_combo,
                     self.audio_overtone_variant_combo, self.audio_overtone_steps_combo):
             _cb.currentIndexChanged.connect(self._on_audio_panel_changed)
+        for page in (self.video_options, self.image_options):
+            page.settings_changed.connect(self._on_options_changed)
+            page.preset_changed.connect(self.preset_selected.emit)
 
         self._on_tab_changed(0)
 
@@ -484,66 +463,16 @@ class HomePage(QWidget):
         kind = _KINDS[index] if 0 <= index < len(_KINDS) else "video"
         self._kind = kind
         self.drop_zone.set_kind(kind)
-        self._rebuild_templates()
-        show_templates = kind != "audio"
-        self.tpl_head.setVisible(show_templates)
-        self.templates_wrap.setVisible(show_templates)
-        self.extras_box.setVisible(kind == "video")
-        self.audio_panel.setVisible(kind == "audio")
-        self.image_opts.setVisible(kind == "image")
+        self.video_options.setVisible(kind == "video")
+        self.audio_box.setVisible(kind == "audio")
+        self.image_options.setVisible(kind == "image")
         self._clear_suggestions()
         self._apply_filter()
 
-    def _rebuild_templates(self) -> None:
-        for b in list(self._template_buttons.values()):
-            self._template_group.removeButton(b)
-            b.setParent(None)
-            b.deleteLater()
-        self._template_buttons.clear()
-        while self.templates_grid.count():
-            it = self.templates_grid.takeAt(0)
-            w = it.widget()
-            if w is not None:
-                w.deleteLater()
-        # The Audio tab shows the full audio options instead of template cards.
-        keys = template_keys(self._kind) if self._kind != "audio" else []
-        cols = 3 if len(keys) > 3 else max(len(keys), 1)
-        for i, key in enumerate(keys):
-            p = PRESETS[key]
-            # A card = short checkable button (title) + wrapped dim description. The
-            # description never drives the width (Ignored size policy), so long preset
-            # texts cannot widen the window past the screen.
-            card = QFrame()
-            cl = QVBoxLayout(card)
-            cl.setContentsMargins(0, 0, 0, 4)
-            cl.setSpacing(2)
-            btn = QPushButton(p["label"])
-            btn.setCheckable(True)
-            btn.setToolTip(p["description"])
-            btn.setStyleSheet("text-align: left; padding: 6px 10px; font-weight: 600;")
-            # The card's title must not drive the page width either (long labels would).
-            btn.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-            btn.setMinimumWidth(60)
-            btn.clicked.connect(lambda _checked=False, k=key: self.template_selected.emit(k))
-            desc = QLabel(p["description"])
-            desc.setProperty("role", "dim")
-            desc.setWordWrap(True)
-            desc.setContentsMargins(10, 0, 10, 0)
-            desc.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            desc.setMinimumWidth(40)
-            cl.addWidget(btn)
-            cl.addWidget(desc)
-            card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-            self._template_group.addButton(btn)
-            self.templates_grid.addWidget(card, i // cols, i % cols)
-            self._template_buttons[key] = btn
-        for c in range(3):
-            self.templates_grid.setColumnStretch(c, 1 if c < cols else 0)
-
-    def set_active_template(self, key: str) -> None:
-        btn = self._template_buttons.get(key)
-        if btn is not None:
-            btn.setChecked(True)
+    def set_preset_key(self, key: str) -> None:
+        """Select ``key`` in the embedded preset combos (no signal; used after a preset apply)."""
+        for page in (self.video_options, self.image_options):
+            page.set_preset_key(key)
 
     # -- settings sync -----------------------------------------------------------
 
@@ -551,37 +480,23 @@ class HomePage(QWidget):
         """Reflect the shared Settings object in the Home controls (no signals emitted)."""
         self._loading = True
         try:
-            self.face_cb.setChecked(bool(getattr(settings, "face_enabled", False)))
-            self.face_temporal_cb.setChecked(bool(getattr(settings, "face_temporal_flow", False)))
-            audio_on = bool(getattr(settings, "audio_enhance_enabled", False))
-            self.audio_cb.setChecked(audio_on)
-            self.audio_enh_cb.setChecked(audio_on)
+            self.audio_enh_cb.setChecked(bool(getattr(settings, "audio_enhance_enabled", False)))
             mode = str(getattr(settings, "audio_enhance_mode", "denoise_upsample48k") or "")
-            for combo in (self.audio_mode_combo, self.audio_full_mode_combo):
-                idx = combo.findData(mode)
-                if idx >= 0:
-                    combo.setCurrentIndex(idx)
+            self._set_combo_data(self.audio_full_mode_combo, mode)
             self._set_combo_data(self.audio_denoise_combo, getattr(settings, "audio_denoise", "rnnoise_sh"))
             self._set_combo_data(self.audio_separator_combo, getattr(settings, "audio_separator", "demucs"))
             self._set_combo_data(self.audio_sr_model_combo, getattr(settings, "audio_sr_model", "basic"))
             self._set_combo_data(self.audio_sr_steps_combo, int(getattr(settings, "audio_sr_steps", 50) or 50))
-            self._set_combo_data(self.audio_overtone_variant_combo, getattr(settings, "audio_overtone_variant", "base"))
-            self._set_combo_data(self.audio_overtone_steps_combo, int(getattr(settings, "audio_overtone_steps", 2) or 2))
-            self.widescreen_cb.setChecked(bool(getattr(settings, "widescreen_enabled", False)))
-            self.stereo_cb.setChecked(bool(getattr(settings, "stereo_enabled", False)))
-            self.depth_cb.setChecked(bool(getattr(settings, "depth_enabled", False)))
+            self._set_combo_data(self.audio_overtone_variant_combo,
+                                 getattr(settings, "audio_overtone_variant", "base"))
+            self._set_combo_data(self.audio_overtone_steps_combo,
+                                 int(getattr(settings, "audio_overtone_steps", 2) or 2))
             af = str(getattr(settings, "audio_output_format", "m4a") or "m4a")
-            i = self.audio_fmt_combo.findData(af)
-            if i >= 0:
-                self.audio_fmt_combo.setCurrentIndex(i)
-            imf = str(getattr(settings, "image_output_format", "png") or "png")
-            i = self.image_fmt_combo.findData(imf)
-            if i >= 0:
-                self.image_fmt_combo.setCurrentIndex(i)
-            self.image_quality_spin.setValue(float(getattr(settings, "image_quality", 95) or 95))
+            self._set_combo_data(self.audio_fmt_combo, af)
         finally:
             self._loading = False
-        self._sync_face_controls()
+        self.video_options.load(settings)
+        self.image_options.load(settings)
         self._sync_audio_panel_state()
 
     @staticmethod
@@ -597,11 +512,14 @@ class HomePage(QWidget):
         if idx >= 0:
             combo.setCurrentIndex(idx)
 
+    def _panel(self) -> SettingsPage:
+        """The embedded Advanced groups shown on the current tab (video or image)."""
+        return self.image_options if self._kind == "image" else self.video_options
+
     def collect(self) -> dict:
-        """The settings fields the Home controls own."""
-        return {
-            "face_enabled": bool(self.face_cb.isChecked()),
-            "face_temporal_flow": bool(self.face_temporal_cb.isChecked()),
+        """The settings fields the Home controls own (current options panel + Audio tab)."""
+        data = dict(self._panel().collect())
+        data.update({
             "audio_enhance_enabled": bool(self.audio_enh_cb.isChecked()),
             "audio_enhance_mode": str(self.audio_full_mode_combo.currentData() or "denoise_upsample48k"),
             "audio_denoise": str(self.audio_denoise_combo.currentData() or "rnnoise_sh"),
@@ -610,61 +528,39 @@ class HomePage(QWidget):
             "audio_sr_steps": int(self.audio_sr_steps_combo.currentData() or 50),
             "audio_overtone_variant": str(self.audio_overtone_variant_combo.currentData() or "base"),
             "audio_overtone_steps": int(self.audio_overtone_steps_combo.currentData() or 2),
-            "widescreen_enabled": bool(self.widescreen_cb.isChecked()),
-            "stereo_enabled": bool(self.stereo_cb.isChecked()),
-            "depth_enabled": bool(self.depth_cb.isChecked()),
             "audio_output_format": str(self.audio_fmt_combo.currentData() or "m4a"),
-            "image_output_format": str(self.image_fmt_combo.currentData() or "png"),
-            "image_quality": int(self.image_quality_spin.value()),
-        }
-
-    def _sync_face_controls(self) -> None:
-        on = self.face_cb.isChecked()
-        self.face_temporal_cb.setEnabled(on)
-        self.audio_mode_combo.setEnabled(self.audio_cb.isChecked())
+        })
+        return data
 
     def _sync_audio_panel_state(self) -> None:
-        """Gate the Audio-tab controls by the enable checkbox and the chosen mode."""
+        """Only the selected mode's options stay enabled on the Audio tab; the rest is greyed out."""
         on = self.audio_enh_cb.isChecked()
-        mode = str(self.audio_full_mode_combo.currentData() or "")
-        self.audio_full_mode_combo.setEnabled(on)
-        self.audio_denoise_combo.setEnabled(on and "denoise" in mode)
-        sep = on and mode.startswith("separate_sr")
-        self.audio_separator_combo.setEnabled(sep)
-        self.audio_sr_model_combo.setEnabled(sep)
-        self.audio_sr_steps_combo.setEnabled(sep)
-        ovt = on and mode == "overtone"
-        self.audio_overtone_variant_combo.setEnabled(ovt)
-        self.audio_overtone_steps_combo.setEnabled(ovt)
+        gates = audio_mode_gates(self.audio_full_mode_combo.currentData())
+        den = on and gates["denoise"]
+        sep = on and gates["separate"]
+        ovt = on and gates["overtone"]
+        steps = sep and self.audio_sr_model_combo.currentData() != "none"
+        for w in (self.audio_full_mode_combo, self.aud_mode_lbl):
+            w.setEnabled(on)
+        for w in (self.audio_denoise_combo, self.aud_denoise_lbl):
+            w.setEnabled(den)
+        for w in (self.audio_separator_combo, self.aud_sep_lbl,
+                  self.audio_sr_model_combo, self.aud_srmodel_lbl):
+            w.setEnabled(sep)
+        for w in (self.audio_sr_steps_combo, self.aud_srsteps_lbl):
+            w.setEnabled(steps)
+        for w in (self.audio_overtone_variant_combo, self.aud_overtone_lbl,
+                  self.audio_overtone_steps_combo, self.aud_overtone_steps_lbl):
+            w.setEnabled(ovt)
 
-    def _on_extra_toggled(self, *_args) -> None:
+    def _on_options_changed(self) -> None:
         if self._loading:
             return
-        # Video-extras audio controls mirror into the Audio-tab panel (one settings source).
-        self._loading = True
-        try:
-            self.audio_enh_cb.setChecked(self.audio_cb.isChecked())
-            idx = self.audio_full_mode_combo.findData(self.audio_mode_combo.currentData())
-            if idx >= 0:
-                self.audio_full_mode_combo.setCurrentIndex(idx)
-        finally:
-            self._loading = False
-        self._sync_face_controls()
-        self._sync_audio_panel_state()
-        self.settings_patch.emit(self.collect())
+        self.options_changed.emit()
 
     def _on_audio_panel_changed(self, *_args) -> None:
         if self._loading:
             return
-        # The Audio-tab panel is authoritative for the audio fields; mirror to the video extras.
-        self._loading = True
-        try:
-            self.audio_cb.setChecked(self.audio_enh_cb.isChecked())
-            idx = self.audio_mode_combo.findData(self.audio_full_mode_combo.currentData())
-            if idx >= 0:
-                self.audio_mode_combo.setCurrentIndex(idx)
-        finally:
-            self._loading = False
         self._sync_audio_panel_state()
         self.settings_patch.emit(self.collect())
 
@@ -726,11 +622,7 @@ class HomePage(QWidget):
         self.apply_btn.setEnabled(any(cb.isChecked() for cb in self._suggestion_checks()))
 
     def _on_apply_suggestions(self) -> None:
-        patch: dict = {}
-        checked = {cb.property("sug_key") for cb in self._suggestion_checks() if cb.isChecked()}
-        for s in self._suggestions:
-            if s.key in checked:
-                patch.update(s.fields)
+        patch = self.suggestion_patch()
         if patch:
             self.suggestions_applied.emit(patch)
             self.analyze_status.setText("Suggestions applied.")

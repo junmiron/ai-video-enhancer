@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QSpinBox,
     QVBoxLayout,
@@ -49,11 +51,55 @@ ARTIFACTS: list[tuple[str, str]] = [
 RIFE_QUALITY = {"Lite": "rife_425_lite", "Balanced": "rife_425", "Heavy": "rife_425_heavy"}
 _RIFE_NAMES = set(RIFE_QUALITY.values())
 
+# -- option group titles -----------------------------------------------------------------
+# The same page is embedded in the Home workspace (video / image tabs): the group boxes are
+# tracked by title so a host can show only the groups a media kind uses.
+GROUP_UPSCALE = "Upscale"
+GROUP_SDXL = "SDXL HiRes Fix (tiled img2img detail pass)"
+GROUP_TEMPORAL = "Temporal stability (optimized end-to-end flow)"
+GROUP_INTERP = "Frame interpolation"
+GROUP_ARTIFACTS = "Artifact detection & repair"
+GROUP_WIDESCREEN = "Widescreen expansion (4:3 to 16:9 / 21:9)"
+GROUP_FACE = "Face restoration & enhancement"
+GROUP_DEPTH = "Depth map & 2D-to-3D Stereoscopy"
+GROUP_OUTPUT = "Output"
+GROUP_IMAGE_OUTPUT = "Image output"
+GROUP_AUDIO = "Audio enhancement (denoise / 48 kHz / loudness / Demucs + AudioSR)"
+GROUP_ADVANCED = "Advanced"
+GROUP_BACKEND = "Hardware Acceleration & Inference Backend"
+GROUP_ABOUT = "About"
+#: groups that apply to single images (the image pipeline runs widescreen -> upscale
+#: (+ SDXL HiRes Fix) -> face -> QA, then writes the image format/quality)
+IMAGE_GROUPS = (GROUP_UPSCALE, GROUP_SDXL, GROUP_ARTIFACTS, GROUP_WIDESCREEN, GROUP_FACE, GROUP_IMAGE_OUTPUT)
+
+
+def audio_mode_gates(mode: str) -> dict[str, bool]:
+    """Which audio option sets a mode uses (shared by the Advanced page and the Home Audio tab)."""
+    m = str(mode or "")
+    return {
+        "denoise": "denoise" in m,
+        "separate": m.startswith("separate_sr"),
+        "overtone": m == "overtone",
+    }
+
 
 def _group(title: str) -> tuple[QGroupBox, QVBoxLayout]:
     g = QGroupBox(title)
     lay = QVBoxLayout(g)
     return g, lay
+
+
+def _tight(combo: QComboBox, chars: int) -> QComboBox:
+    """Size a combo with long item labels by a short content length so the page stays narrow.
+
+    Qt sizes a QComboBox by its widest item label; a 70-character mode label made the whole
+    options page ~1700 px wide (horizontal scrolling on the Home workspace and Advanced page).
+    The combo still grows with the layout (Expanding) and shows the full label in its popup.
+    """
+    combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+    combo.setMinimumContentsLength(chars)
+    combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+    return combo
 
 
 class _UpdateChecker(QThread):
@@ -75,39 +121,53 @@ class SettingsPage(QWidget):
     preset_changed = Signal(str)  # preset combo picked a different key
     models_requested = Signal()   # "Download / manage models…" button
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, parent: QWidget | None = None, *, scroll: bool = True,
+                 preset_keys: list[str] | None = None, groups: tuple[str, ...] | None = None):
+        """Options page.
+
+        ``scroll=False`` embeds the page body without its own scroll area (the Home
+        workspace scrolls it).  ``preset_keys`` limits the preset combo (None = the
+        video ``PRESET_ORDER``; ``[]`` hides the preset row).  ``groups`` keeps only the
+        named group boxes visible (None = all).
+        """
         super().__init__(parent)
         self._loading = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll_area: QScrollArea | None = None
+        if scroll:
+            scroll_area = QScrollArea()
+            scroll_area.setWidgetResizable(True)
+            scroll_area.setFrameShape(QScrollArea.NoFrame)
         body = QWidget()
+        self._body = body
         lay = QVBoxLayout(body)
         lay.setContentsMargins(18, 14, 18, 14)
         lay.setSpacing(10)
 
         # -- Preset -----------------------------------------------------------
         preset_row = QHBoxLayout()
-        plabel = QLabel("Preset:")
+        self._preset_label = QLabel("Preset:")
         self.preset_combo = QComboBox()
-        for key in PRESET_ORDER:
+        for key in (PRESET_ORDER if preset_keys is None else preset_keys):
             self.preset_combo.addItem(PRESETS[key]["label"], key)
         self.preset_desc = QLabel("")
         self.preset_desc.setProperty("role", "dim")
         self.preset_desc.setWordWrap(True)
-        preset_row.addWidget(plabel)
+        preset_row.addWidget(self._preset_label)
         preset_row.addStretch(1)
         preset_row.addWidget(self.preset_combo, 0)
         lay.addLayout(preset_row)
         lay.addWidget(self.preset_desc)
+        _show_preset = self.preset_combo.count() > 0
+        for _w in (self._preset_label, self.preset_combo, self.preset_desc):
+            _w.setVisible(_show_preset)
 
         # -- Upscale ----------------------------------------------------------
-        g, gl = _group("Upscale")
+        g, gl = _group(GROUP_UPSCALE)
         self.sr_cb = QCheckBox("Enable AI upscaling")
-        self.sr_combo = QComboBox()
+        self.sr_combo = _tight(QComboBox(), 16)
         self.scale_combo = QComboBox()
         for s in (1, 2, 3, 4):
             self.scale_combo.addItem("1× (detail only)" if s == 1 else f"{s}×", s)
@@ -128,7 +188,7 @@ class SettingsPage(QWidget):
         gl.addWidget(self.sr_pass2_cb)
         row3 = QHBoxLayout()
         row3.addWidget(QLabel("Pass 2 Model:"))
-        self.sr_pass2_combo = QComboBox()
+        self.sr_pass2_combo = _tight(QComboBox(), 16)
         row3.addWidget(self.sr_pass2_combo, 1)
         row3.addWidget(QLabel("Scale:"))
         self.scale_pass2_combo = QComboBox()
@@ -139,12 +199,12 @@ class SettingsPage(QWidget):
         lay.addWidget(g)
 
         # -- SDXL HiRes Fix (tiled img2img detail pass) ------------------------
-        g, gl = _group("SDXL HiRes Fix (tiled img2img detail pass)")
+        g, gl = _group(GROUP_SDXL)
         sdxl_r0 = QHBoxLayout()
-        self.sdxl_hires_cb = QCheckBox("Enable SDXL HiRes Fix detail pass (runs after the upscale passes, or alone)")
+        self.sdxl_hires_cb = QCheckBox("Enable SDXL HiRes Fix detail pass")
         self.sdxl_hires_cb.setToolTip(
-            "Adds the SDXL HiRes Fix as an extra pass after Pass 1 / Pass 2 (or as the only pass when AI upscaling "
-            "is off). The pass is also selectable directly as a model in the Pass 1 / Pass 2 combos."
+            "Runs after the upscale passes, or alone when AI upscaling is off. Adds the SDXL HiRes Fix as an "
+            "extra pass; the pass is also selectable directly as a model in the Pass 1 / Pass 2 combos."
         )
         sdxl_r0.addWidget(self.sdxl_hires_cb)
         sdxl_r0.addWidget(QLabel("Scale:"))
@@ -201,35 +261,37 @@ class SettingsPage(QWidget):
         self.sdxl_cfg_spin.setSingleStep(0.5)
         self.sdxl_cfg_spin.setValue(5.0)
         sdxl_r3.addWidget(self.sdxl_cfg_spin)
-        sdxl_r3.addWidget(QLabel("Tile:"))
+        sdxl_r3.addStretch(1)
+        gl.addLayout(sdxl_r3)
+
+        sdxl_r4 = QHBoxLayout()
+        sdxl_r4.addWidget(QLabel("Tile:"))
         self.sdxl_tile_combo = QComboBox()
         for t in (512, 768, 1024):
             self.sdxl_tile_combo.addItem(f"{t} px", t)
         self.sdxl_tile_combo.setCurrentIndex(2)
-        sdxl_r3.addWidget(self.sdxl_tile_combo)
-        sdxl_r3.addWidget(QLabel("Overlap:"))
+        sdxl_r4.addWidget(self.sdxl_tile_combo)
+        sdxl_r4.addWidget(QLabel("Overlap:"))
         self.sdxl_overlap_spin = QSpinBox()
         self.sdxl_overlap_spin.setRange(32, 256)
         self.sdxl_overlap_spin.setSingleStep(32)
         self.sdxl_overlap_spin.setValue(128)
-        sdxl_r3.addWidget(self.sdxl_overlap_spin)
-        sdxl_r3.addWidget(QLabel("Seed:"))
+        sdxl_r4.addWidget(self.sdxl_overlap_spin)
+        sdxl_r4.addWidget(QLabel("Seed:"))
         self.sdxl_seed_spin = QSpinBox()
         self.sdxl_seed_spin.setRange(0, 2_000_000_000)
         self.sdxl_seed_spin.setValue(42)
-        sdxl_r3.addWidget(self.sdxl_seed_spin)
-        sdxl_r3.addStretch(1)
-        gl.addLayout(sdxl_r3)
+        sdxl_r4.addWidget(self.sdxl_seed_spin)
+        sdxl_r4.addStretch(1)
+        gl.addLayout(sdxl_r4)
         lay.addWidget(g)
 
         # -- Temporal stability / optimized end-to-end flow --------------------
-        g, gl = _group("Temporal stability (optimized end-to-end flow)")
+        g, gl = _group(GROUP_TEMPORAL)
         tf1 = QHBoxLayout()
-        self.opt_flow_cb = QCheckBox(
-            "Optimized end-to-end flow — sr_first, pre-clean (hqdn3d), Lanczos anchor blend, deflicker, grain"
-        )
+        self.opt_flow_cb = QCheckBox("Optimized end-to-end flow (temporal stability)")
         self.opt_flow_cb.setToolTip(
-            "End-to-end temporal-stability flow: pre-clean denoise at decode, interpolation after the upscale, "
+            "sr_first stage order, pre-clean denoise (hqdn3d) at decode, interpolation after the upscale, "
             "the SR output blended 20% with a Lanczos anchor, deflicker + film grain on the final encode. "
             "The pieces below stay individually switchable when this is off."
         )
@@ -247,7 +309,11 @@ class SettingsPage(QWidget):
         self.preclean_strength_spin.setDecimals(2)
         self.preclean_strength_spin.setValue(1.0)
         tf2.addWidget(self.preclean_strength_spin)
-        tf2.addWidget(QLabel("Lanczos anchor blend:"))
+        tf2.addStretch(1)
+        gl.addLayout(tf2)
+
+        tf2b = QHBoxLayout()
+        tf2b.addWidget(QLabel("Lanczos anchor blend:"))
         self.lanczos_blend_spin = QDoubleSpinBox()
         self.lanczos_blend_spin.setRange(0.0, 0.40)
         self.lanczos_blend_spin.setSingleStep(0.05)
@@ -257,9 +323,9 @@ class SettingsPage(QWidget):
             "Blend the upscaled frame with the plain Lanczos upscale of the source (0.20 = 20% anchor): "
             "pulls static text/background back toward the faithful version while keeping the added detail"
         )
-        tf2.addWidget(self.lanczos_blend_spin)
-        tf2.addStretch(1)
-        gl.addLayout(tf2)
+        tf2b.addWidget(self.lanczos_blend_spin)
+        tf2b.addStretch(1)
+        gl.addLayout(tf2b)
 
         tf3 = QHBoxLayout()
         self.deflicker_cb = QCheckBox("Deflicker (final encode)")
@@ -269,20 +335,24 @@ class SettingsPage(QWidget):
         self.deflicker_size_spin.setRange(2, 30)
         self.deflicker_size_spin.setValue(10)
         tf3.addWidget(self.deflicker_size_spin)
+        tf3.addStretch(1)
+        gl.addLayout(tf3)
+
+        tf3b = QHBoxLayout()
         self.grain_cb = QCheckBox("Film grain (final encode)")
-        tf3.addWidget(self.grain_cb)
-        tf3.addWidget(QLabel("Strength %:"))
+        tf3b.addWidget(self.grain_cb)
+        tf3b.addWidget(QLabel("Strength %:"))
         self.grain_strength_spin = QDoubleSpinBox()
         self.grain_strength_spin.setRange(0.5, 5.0)
         self.grain_strength_spin.setSingleStep(0.5)
         self.grain_strength_spin.setValue(1.5)
-        tf3.addWidget(self.grain_strength_spin)
-        tf3.addStretch(1)
-        gl.addLayout(tf3)
+        tf3b.addWidget(self.grain_strength_spin)
+        tf3b.addStretch(1)
+        gl.addLayout(tf3b)
         lay.addWidget(g)
 
         # -- Frame interpolation ----------------------------------------------
-        g, gl = _group("Frame interpolation")
+        g, gl = _group(GROUP_INTERP)
         self.fi_cb = QCheckBox("Enable frame interpolation")
         self.fi_mode_combo = QComboBox()
         self.fi_mode_combo.addItem("Target FPS", "fps")
@@ -293,7 +363,7 @@ class SettingsPage(QWidget):
         self.mult_combo = QComboBox()
         for m in (2, 3, 4):
             self.mult_combo.addItem(f"×{m}", int(m))
-        self.fi_model_combo = QComboBox()
+        self.fi_model_combo = _tight(QComboBox(), 16)
         self.quality_combo = QComboBox()
         for q in RIFE_QUALITY:
             self.quality_combo.addItem(q)
@@ -328,7 +398,7 @@ class SettingsPage(QWidget):
         lay.addWidget(g)
 
         # -- Artifact handling --------------------------------------------------
-        g, gl = _group("Artifact detection & repair")
+        g, gl = _group(GROUP_ARTIFACTS)
         self.qa_cb = QCheckBox("Enable artifact QA stage")
         r0 = QHBoxLayout()
         r0.addWidget(self.qa_cb)
@@ -345,10 +415,11 @@ class SettingsPage(QWidget):
         mode_row.addStretch(1)
         gl.addLayout(mode_row)
 
-        sens_grid = QHBoxLayout()
+        sens_grid = QGridLayout()
+        sens_grid.setHorizontalSpacing(12)
         self._sens_sliders: dict[str, tuple[QSlider, QLabel]] = {}
-        for key, label in ARTIFACTS:
-            col = QVBoxLayout()
+        for i, (key, label) in enumerate(ARTIFACTS):
+            cell = QVBoxLayout()
             head = QHBoxLayout()
             t = QLabel(label)
             val = QLabel("50%")
@@ -356,28 +427,30 @@ class SettingsPage(QWidget):
             head.addWidget(t)
             head.addStretch(1)
             head.addWidget(val)
-            sl = QSlider()
+            sl = QSlider(Qt.Horizontal)
             sl.setRange(0, 100)
             sl.setValue(50)
-            col.addLayout(head)
-            col.addWidget(sl)
+            sl.setMinimumWidth(70)
+            cell.addLayout(head)
+            cell.addWidget(sl)
             self._sens_sliders[key] = (sl, val)
-            sens_grid.addLayout(col)
+            sens_grid.addLayout(cell, i // 4, i % 4)
         gl.addLayout(sens_grid)
 
-        manual_row = QHBoxLayout()
-        manual_row.addWidget(QLabel("Manual mode — active artifacts:"))
+        gl.addWidget(QLabel("Manual mode — active artifacts:"))
+        manual_grid = QGridLayout()
+        manual_grid.setHorizontalSpacing(12)
         self._manual_checks: dict[str, QCheckBox] = {}
-        for key, label in ARTIFACTS:
+        for i, (key, label) in enumerate(ARTIFACTS):
             cb = QCheckBox(label)
             cb.setChecked(True)
             self._manual_checks[key] = cb
-            manual_row.addWidget(cb)
-        gl.addLayout(manual_row)
+            manual_grid.addWidget(cb, i // 4, i % 4)
+        gl.addLayout(manual_grid)
 
         r4 = QHBoxLayout()
-        self.ai_cb = QCheckBox("AI-model repairs (SCUNet / deepDeband-f)")
-        self.report_cb = QCheckBox("Show artifact report when done")
+        self.ai_cb = QCheckBox("AI-model repairs")
+        self.report_cb = QCheckBox("Show artifact report")
         r4.addWidget(self.ai_cb)
         r4.addStretch(1)
         r4.addWidget(self.report_cb)
@@ -385,7 +458,7 @@ class SettingsPage(QWidget):
         lay.addWidget(g)
 
         # -- Widescreen expansion ---------------------------------------------
-        g, gl = _group("Widescreen expansion (4:3 to 16:9 / 21:9)")
+        g, gl = _group(GROUP_WIDESCREEN)
         self.ws_cb = QCheckBox("Enable widescreen conversion")
         ws_r1 = QHBoxLayout()
         ws_r1.addWidget(self.ws_cb)
@@ -394,13 +467,16 @@ class SettingsPage(QWidget):
 
         ws_r2 = QHBoxLayout()
         ws_r2.addWidget(QLabel("Target aspect:"))
-        self.ws_aspect_combo = QComboBox()
+        self.ws_aspect_combo = _tight(QComboBox(), 16)
         self.ws_aspect_combo.addItem("16:9 (Standard Widescreen)", "16:9")
         self.ws_aspect_combo.addItem("21:9 (Ultrawide)", "21:9")
         ws_r2.addWidget(self.ws_aspect_combo)
+        ws_r2.addStretch(1)
+        gl.addLayout(ws_r2)
 
-        ws_r2.addWidget(QLabel("Mode:"))
-        self.ws_mode_combo = QComboBox()
+        ws_r2b = QHBoxLayout()
+        ws_r2b.addWidget(QLabel("Mode:"))
+        self.ws_mode_combo = _tight(QComboBox(), 24)
         self.ws_mode_combo.addItem("Smart Anamorphic (1:1 centre plateau + edge stretch)", "anamorphic_smart")
         self.ws_mode_combo.addItem("Ambient Outfill (edge-matched blur wings)", "ambient_fill")
         self.ws_mode_combo.addItem("Mirror Outfill (reflected wings, feathered seam)", "generative_outpaint")
@@ -408,8 +484,8 @@ class SettingsPage(QWidget):
             "Generative Outpaint — LTX-2.5 In-Outpainting IC-LoRA (WanGP, slow, needs LTX engine)",
             "ltx_outpaint",
         )
-        ws_r2.addWidget(self.ws_mode_combo, 1)
-        gl.addLayout(ws_r2)
+        ws_r2b.addWidget(self.ws_mode_combo, 1)
+        gl.addLayout(ws_r2b)
 
         ws_r3 = QHBoxLayout()
         ws_r3.addWidget(QLabel("Outpaint prompt:"))
@@ -442,8 +518,9 @@ class SettingsPage(QWidget):
         lay.addWidget(g)
 
         # -- Face restoration -------------------------------------------------
-        g, gl = _group("Face restoration & enhancement")
-        self.face_cb = QCheckBox("Enable AI face restoration (CodeFormer / GFPGAN v1.4)")
+        g, gl = _group(GROUP_FACE)
+        self.face_cb = QCheckBox("Enable AI face restoration")
+        self.face_cb.setToolTip("CodeFormer (fidelity 0.1-1.0) or GFPGAN v1.4 on every detected face.")
         face_r1 = QHBoxLayout()
         face_r1.addWidget(self.face_cb)
         face_r1.addStretch(1)
@@ -451,7 +528,7 @@ class SettingsPage(QWidget):
 
         face_r2 = QHBoxLayout()
         face_r2.addWidget(QLabel("Model:"))
-        self.face_model_combo = QComboBox()
+        self.face_model_combo = _tight(QComboBox(), 12)
         self.face_model_combo.addItem("CodeFormer (Discrete Codebook Lookup, NeurIPS 2022)", "codeformer")
         self.face_model_combo.addItem("GFPGAN v1.4 (StyleGAN2 Facial Prior, CVPR 2021)", "gfp_transformer")
         face_r2.addWidget(self.face_model_combo, 1)
@@ -469,7 +546,7 @@ class SettingsPage(QWidget):
         gl.addLayout(face_r2)
 
         face_r3 = QHBoxLayout()
-        self.face_temporal_cb = QCheckBox("Temporal-stable face workflow (needs AI face restoration above)")
+        self.face_temporal_cb = QCheckBox("Temporal-stable face workflow")
         self.face_temporal_cb.setToolTip(
             "Only applies when 'Enable AI face restoration' is ticked (greyed out otherwise).\n"
             "Tick both: each face is tracked across frames - temporal pre-clean of the aligned crop, "
@@ -479,41 +556,46 @@ class SettingsPage(QWidget):
             "Also switched on by the optimized end-to-end flow."
         )
         face_r3.addWidget(self.face_temporal_cb)
-        face_r3.addWidget(QLabel("Smooth:"))
+        face_r3.addStretch(1)
+        gl.addLayout(face_r3)
+
+        face_r3b = QHBoxLayout()
+        face_r3b.addWidget(QLabel("Smooth:"))
         self.face_smooth_spin = QDoubleSpinBox()
         self.face_smooth_spin.setRange(0.0, 0.85)
         self.face_smooth_spin.setSingleStep(0.05)
         self.face_smooth_spin.setDecimals(2)
         self.face_smooth_spin.setValue(0.35)
-        face_r3.addWidget(self.face_smooth_spin)
-        face_r3.addWidget(QLabel("Anchor:"))
+        face_r3b.addWidget(self.face_smooth_spin)
+        face_r3b.addWidget(QLabel("Anchor:"))
         self.face_anchor_spin = QDoubleSpinBox()
         self.face_anchor_spin.setRange(0.0, 0.40)
         self.face_anchor_spin.setSingleStep(0.05)
         self.face_anchor_spin.setDecimals(2)
         self.face_anchor_spin.setValue(0.15)
-        face_r3.addWidget(self.face_anchor_spin)
-        face_r3.addWidget(QLabel("Pre-clean:"))
+        face_r3b.addWidget(self.face_anchor_spin)
+        face_r3b.addWidget(QLabel("Pre-clean:"))
         self.face_preclean_spin = QDoubleSpinBox()
         self.face_preclean_spin.setRange(0.0, 2.0)
         self.face_preclean_spin.setSingleStep(0.25)
         self.face_preclean_spin.setDecimals(2)
         self.face_preclean_spin.setValue(1.0)
-        face_r3.addWidget(self.face_preclean_spin)
-        face_r3.addStretch(1)
-        gl.addLayout(face_r3)
+        face_r3b.addWidget(self.face_preclean_spin)
+        face_r3b.addStretch(1)
+        gl.addLayout(face_r3b)
         lay.addWidget(g)
 
         # -- Depth map & 2D-to-3D Stereoscopy -----------------------------------
-        g, gl = _group("Depth map & 2D-to-3D Stereoscopy")
-        self.depth_cb = QCheckBox("Generate depth map alongside the enhanced video")
+        g, gl = _group(GROUP_DEPTH)
+        self.depth_cb = QCheckBox("Generate depth map")
+        self.depth_cb.setToolTip("Writes a depth map video alongside the enhanced video.")
         drow = QHBoxLayout()
         drow.addWidget(self.depth_cb)
         drow.addStretch(1)
         gl.addLayout(drow)
         drow2 = QHBoxLayout()
         drow2.addWidget(QLabel("Model:"))
-        self.depth_combo = QComboBox()
+        self.depth_combo = _tight(QComboBox(), 12)
         drow2.addWidget(self.depth_combo, 1)
         drow2.addWidget(QLabel("Output:"))
         self.depth_out_combo = QComboBox()
@@ -522,7 +604,8 @@ class SettingsPage(QWidget):
         drow2.addWidget(self.depth_out_combo)
         gl.addLayout(drow2)
 
-        self.stereo_cb = QCheckBox("Convert 2D to 3D stereoscopic video (Depth Anything V3)")
+        self.stereo_cb = QCheckBox("Convert 2D to 3D stereoscopic video")
+        self.stereo_cb.setToolTip("Depth from Depth Anything V3, then the 3D format below.")
         srow = QHBoxLayout()
         srow.addWidget(self.stereo_cb)
         srow.addStretch(1)
@@ -530,54 +613,47 @@ class SettingsPage(QWidget):
 
         srow2 = QHBoxLayout()
         srow2.addWidget(QLabel("3D Format:"))
-        self.stereo_format_combo = QComboBox()
+        self.stereo_format_combo = _tight(QComboBox(), 16)
         self.stereo_format_combo.addItem("Half Side-by-Side (3D TV / VR)", "half_sbs")
         self.stereo_format_combo.addItem("Full Side-by-Side (2W x H)", "full_sbs")
         self.stereo_format_combo.addItem("Red-Cyan Anaglyph (Universal)", "anaglyph_red_cyan")
         self.stereo_format_combo.addItem("Half Over-Under (Top-Bottom)", "half_ou")
         self.stereo_format_combo.addItem("Full Over-Under (W x 2H)", "full_ou")
         srow2.addWidget(self.stereo_format_combo)
+        srow2.addStretch(1)
+        gl.addLayout(srow2)
 
-        srow2.addWidget(QLabel("Separation:"))
+        srow2b = QHBoxLayout()
+        srow2b.addWidget(QLabel("Separation:"))
         self.stereo_sep_spin = QDoubleSpinBox()
         self.stereo_sep_spin.setRange(0.005, 0.10)
         self.stereo_sep_spin.setSingleStep(0.005)
         self.stereo_sep_spin.setValue(0.02)
-        srow2.addWidget(self.stereo_sep_spin)
+        srow2b.addWidget(self.stereo_sep_spin)
 
-        srow2.addWidget(QLabel("Convergence:"))
+        srow2b.addWidget(QLabel("Convergence:"))
         self.stereo_conv_spin = QDoubleSpinBox()
         self.stereo_conv_spin.setRange(0.0, 1.0)
         self.stereo_conv_spin.setSingleStep(0.05)
         self.stereo_conv_spin.setValue(0.50)
-        srow2.addWidget(self.stereo_conv_spin)
-        gl.addLayout(srow2)
+        srow2b.addWidget(self.stereo_conv_spin)
+        srow2b.addStretch(1)
+        gl.addLayout(srow2b)
         lay.addWidget(g)
 
         # -- Output ---------------------------------------------------------------
-        g, gl = _group("Output")
+        g, gl = _group(GROUP_OUTPUT)
         orow = QHBoxLayout()
         orow.addWidget(QLabel("Container:"))
         self.container_combo = QComboBox()
         self.container_combo.addItem("MP4", "mp4")
         self.container_combo.addItem("MKV", "mkv")
         orow.addWidget(self.container_combo)
-        orow.addWidget(QLabel("  Image output:"))
-        self.image_fmt_combo = QComboBox()
-        for _f in ("png", "jpeg", "webp"):
-            self.image_fmt_combo.addItem(_f.upper(), _f)
-        self.image_fmt_combo.setToolTip("Output format for Image-tab jobs (single images).")
-        orow.addWidget(self.image_fmt_combo)
-        orow.addWidget(QLabel("Quality:"))
-        self.image_quality_spin = QSpinBox()
-        self.image_quality_spin.setRange(1, 100)
-        self.image_quality_spin.setToolTip("JPEG / WebP quality (1..100).")
-        orow.addWidget(self.image_quality_spin)
         orow.addStretch(1)
         gl.addLayout(orow)
         crow = QHBoxLayout()
         crow.addWidget(QLabel("Codec:"))
-        self.codec_combo = QComboBox()
+        self.codec_combo = _tight(QComboBox(), 18)
         self.codec_combo.addItem("H.265 10-bit (x265, anime profile)", "x265-10bit-anime")
         self.codec_combo.addItem("H.265 10-bit (NVENC — fast)", "nvenc-hevc-10bit")
         self.codec_combo.addItem("H.264 (compatibility)", "h264")
@@ -598,7 +674,7 @@ class SettingsPage(QWidget):
 
         # SDR -> HDR10 (algorithmic inverse tone mapping; the FFmpeg Forge method)
         hdr_row = QHBoxLayout()
-        self.hdr_cb = QCheckBox("Convert SDR to HDR10 (inverse tone-map)")
+        self.hdr_cb = QCheckBox("Convert SDR to HDR10")
         self.hdr_cb.setToolTip(
             "Converts SDR (BT.709) video to HDR10 (PQ / BT.2020) at the final encode.\n"
             "Algorithmic inverse tone mapping with FFmpeg zscale + lutyuv, like FFmpeg Forge —\n"
@@ -617,17 +693,37 @@ class SettingsPage(QWidget):
         gl.addLayout(hdr_row)
         lay.addWidget(g)
 
+        # -- Image output (single-image jobs) ---------------------------------------
+        g, gl = _group(GROUP_IMAGE_OUTPUT)
+        irow = QHBoxLayout()
+        irow.addWidget(QLabel("Format:"))
+        self.image_fmt_combo = QComboBox()
+        for _f in ("png", "jpeg", "webp"):
+            self.image_fmt_combo.addItem(_f.upper(), _f)
+        self.image_fmt_combo.setToolTip("Output format for Image-tab jobs (single images).")
+        irow.addWidget(self.image_fmt_combo)
+        irow.addWidget(QLabel("Quality:"))
+        self.image_quality_spin = QSpinBox()
+        self.image_quality_spin.setRange(1, 100)
+        self.image_quality_spin.setToolTip("JPEG / WebP quality (1..100).")
+        irow.addWidget(self.image_quality_spin)
+        irow.addStretch(1)
+        gl.addLayout(irow)
+        lay.addWidget(g)
+
         # -- Audio enhancement -----------------------------------------------------
-        g, gl = _group("Audio enhancement (denoise / 48 kHz / loudness / Demucs + AudioSR)")
-        self.audio_enh_cb = QCheckBox("Enhance the audio track (or an external audio file)")
+        g, gl = _group(GROUP_AUDIO)
+        self.audio_enh_cb = QCheckBox("Enhance the audio track")
+        self.audio_enh_cb.setToolTip("Enhances the video's own audio track, or the external audio file below.")
         arow = QHBoxLayout()
         arow.addWidget(self.audio_enh_cb)
         arow.addStretch(1)
         gl.addLayout(arow)
 
         arow2 = QHBoxLayout()
-        arow2.addWidget(QLabel("Mode:"))
-        self.audio_mode_combo = QComboBox()
+        self.audio_mode_lbl = QLabel("Mode:")
+        arow2.addWidget(self.audio_mode_lbl)
+        self.audio_mode_combo = _tight(QComboBox(), 24)
         self.audio_mode_combo.addItem("Denoise (RNNoise neural)", "denoise")
         self.audio_mode_combo.addItem("48 kHz bandwidth upsampling (soxr + air)", "upsample48k")
         self.audio_mode_combo.addItem("Denoise + 48 kHz", "denoise_upsample48k")
@@ -642,8 +738,9 @@ class SettingsPage(QWidget):
             "(7.1 order: vocals FL/FR, drums FC/LFE, bass BL/BR, other SL/SR)."
         )
         arow2.addWidget(self.audio_mode_combo, 1)
-        arow2.addWidget(QLabel("Denoiser:"))
-        self.audio_denoise_combo = QComboBox()
+        self.audio_denoise_lbl = QLabel("Denoiser:")
+        arow2.addWidget(self.audio_denoise_lbl)
+        self.audio_denoise_combo = _tight(QComboBox(), 12)
         self.audio_denoise_combo.addItem("RNNoise — somnolent-hogwash (gentle)", "rnnoise_sh")
         self.audio_denoise_combo.addItem("RNNoise — marathon-prescription (stronger)", "rnnoise_mp")
         self.audio_denoise_combo.addItem("FFmpeg afftdn (no model)", "afftdn")
@@ -651,8 +748,9 @@ class SettingsPage(QWidget):
         gl.addLayout(arow2)
 
         arow_sr = QHBoxLayout()
-        arow_sr.addWidget(QLabel("Separator:"))
-        self.audio_separator_combo = QComboBox()
+        self.audio_sep_lbl = QLabel("Separator:")
+        arow_sr.addWidget(self.audio_sep_lbl)
+        self.audio_separator_combo = _tight(QComboBox(), 14)
         self.audio_separator_combo.addItem("Demucs htdemucs (4 stems)", "demucs")
         self.audio_separator_combo.addItem("DeFormer-M (12 stems → 4 groups)", "deformer_m")
         self.audio_separator_combo.addItem("DeFormer-S (12 stems → 4 groups, fastest)", "deformer_s")
@@ -664,14 +762,30 @@ class SettingsPage(QWidget):
             "all 12 individual stems are kept under stems/deformer/."
         )
         arow_sr.addWidget(self.audio_separator_combo)
-        arow_sr.addWidget(QLabel("AudioSR model:"))
-        self.audio_sr_model_combo = QComboBox()
+        arow_sr.addStretch(1)
+        gl.addLayout(arow_sr)
+
+        arow_sr2 = QHBoxLayout()
+        self.audio_sr_model_lbl = QLabel("AudioSR model:")
+        arow_sr2.addWidget(self.audio_sr_model_lbl)
+        self.audio_sr_model_combo = _tight(QComboBox(), 12)
         self.audio_sr_model_combo.addItem("basic — music / general (48 kHz)", "basic")
         self.audio_sr_model_combo.addItem("speech — voice only", "speech")
         self.audio_sr_model_combo.addItem("none — separate + 48 kHz resample only", "none")
-        arow_sr.addWidget(self.audio_sr_model_combo)
+        arow_sr2.addWidget(self.audio_sr_model_combo)
+        self.audio_sr_steps_lbl = QLabel("Steps:")
+        arow_sr2.addWidget(self.audio_sr_steps_lbl)
+        self.audio_sr_steps_combo = QComboBox()
+        for st in (25, 50, 100, 200):
+            self.audio_sr_steps_combo.addItem(str(st), st)
+        self.audio_sr_steps_combo.setToolTip("AudioSR DDIM steps (more = slower, slightly better)")
+        arow_sr2.addWidget(self.audio_sr_steps_combo)
+        arow_sr2.addStretch(1)
+        gl.addLayout(arow_sr2)
+
         arow_out = QHBoxLayout()
-        arow_out.addWidget(QLabel("Audio file output:"))
+        self.audio_out_lbl = QLabel("Audio file output:")
+        arow_out.addWidget(self.audio_out_lbl)
         self.audio_out_fmt_combo = QComboBox()
         for _f in ("m4a", "flac", "wav", "mp3", "opus"):
             self.audio_out_fmt_combo.addItem(_f, _f)
@@ -679,18 +793,11 @@ class SettingsPage(QWidget):
         arow_out.addWidget(self.audio_out_fmt_combo)
         arow_out.addStretch(1)
         gl.addLayout(arow_out)
-        arow_sr.addWidget(QLabel("Steps:"))
-        self.audio_sr_steps_combo = QComboBox()
-        for st in (25, 50, 100, 200):
-            self.audio_sr_steps_combo.addItem(str(st), st)
-        self.audio_sr_steps_combo.setToolTip("AudioSR DDIM steps (more = slower, slightly better)")
-        arow_sr.addWidget(self.audio_sr_steps_combo)
-        arow_sr.addStretch(1)
-        gl.addLayout(arow_sr)
 
         arow_ovt = QHBoxLayout()
-        arow_ovt.addWidget(QLabel("Overtone:"))
-        self.audio_overtone_variant_combo = QComboBox()
+        self.audio_overtone_lbl = QLabel("Overtone:")
+        arow_ovt.addWidget(self.audio_overtone_lbl)
+        self.audio_overtone_variant_combo = _tight(QComboBox(), 12)
         self.audio_overtone_variant_combo.addItem("base — 30.8M, best quality", "base")
         self.audio_overtone_variant_combo.addItem("small — 18.7M, faster", "small")
         self.audio_overtone_variant_combo.setToolTip(
@@ -698,7 +805,8 @@ class SettingsPage(QWidget):
             "to 48 kHz in 2 flow-matching steps (mrfakename/overtone, Apache-2.0; experimental release)."
         )
         arow_ovt.addWidget(self.audio_overtone_variant_combo)
-        arow_ovt.addWidget(QLabel("Steps:"))
+        self.audio_overtone_steps_lbl = QLabel("Steps:")
+        arow_ovt.addWidget(self.audio_overtone_steps_lbl)
         self.audio_overtone_steps_combo = QComboBox()
         for _st in (1, 2, 4, 8):
             self.audio_overtone_steps_combo.addItem(str(_st), _st)
@@ -708,7 +816,8 @@ class SettingsPage(QWidget):
         gl.addLayout(arow_ovt)
 
         arow3 = QHBoxLayout()
-        arow3.addWidget(QLabel("External audio file (optional):"))
+        self.audio_source_lbl = QLabel("External audio file (optional):")
+        arow3.addWidget(self.audio_source_lbl)
         self.audio_source_edit = QLineEdit()
         self.audio_source_edit.setPlaceholderText("Leave empty to use the video's own audio track")
         arow3.addWidget(self.audio_source_edit, 1)
@@ -718,10 +827,12 @@ class SettingsPage(QWidget):
         lay.addWidget(g)
 
         # -- Advanced ---------------------------------------------------------------
-        g, gl = _group("Advanced")
-        self.scene_cb = QCheckBox("Scene-cut detection (never interpolate across cuts)")
-        self.keep_cb = QCheckBox("Keep lossless workspace chunks after success")
-        self.order_combo = QComboBox()
+        g, gl = _group(GROUP_ADVANCED)
+        self.scene_cb = QCheckBox("Scene-cut detection")
+        self.scene_cb.setToolTip("Detect scene cuts so interpolation never runs across a cut.")
+        self.keep_cb = QCheckBox("Keep lossless workspace chunks")
+        self.keep_cb.setToolTip("Keep the lossless workspace chunks after success (debugging aid).")
+        self.order_combo = _tight(QComboBox(), 20)
         self.order_combo.addItem("Interpolate → Upscale (fast — TAS order)", "fi_first")
         self.order_combo.addItem("Upscale → Interpolate (max motion detail; slower)", "sr_first")
         self.order_combo.setToolTip(
@@ -736,10 +847,10 @@ class SettingsPage(QWidget):
         lay.addWidget(g)
 
         # -- Acceleration Backend ---------------------------------------------
-        g_acc, gl_acc = _group("Hardware Acceleration & Inference Backend")
+        g_acc, gl_acc = _group(GROUP_BACKEND)
         brow_acc = QHBoxLayout()
         brow_acc.addWidget(QLabel("Inference Engine:"))
-        self.backend_combo = QComboBox()
+        self.backend_combo = _tight(QComboBox(), 18)
         self.backend_combo.addItem("Auto (TensorRT > CUDA fallback)", "auto")
         self.backend_combo.addItem("TensorRT (Fastest on NVIDIA RTX)", "tensorrt")
         self.backend_combo.addItem("PyTorch CUDA (Universal GPU)", "cuda")
@@ -765,7 +876,7 @@ class SettingsPage(QWidget):
         lay.addWidget(g_acc)
 
         # -- About / updates ---------------------------------------------------
-        g, gl = _group("About")
+        g, gl = _group(GROUP_ABOUT)
         ver = QLabel(f"{APP_DISPLAY} v{APP_VERSION}")
         self.models_btn = QPushButton("Download / manage models…")
         self.models_btn.setToolTip(
@@ -787,8 +898,11 @@ class SettingsPage(QWidget):
         self._updater: _UpdateChecker | None = None
 
         lay.addStretch(1)
-        scroll.setWidget(body)
-        outer.addWidget(scroll)
+        if scroll_area is not None:
+            scroll_area.setWidget(body)
+            outer.addWidget(scroll_area)
+        else:
+            outer.addWidget(body)
 
         # -- model lists (registry is pure JSON — populate synchronously) --------
         self._fill_model_combo(self.sr_combo, "sr")
@@ -853,6 +967,58 @@ class SettingsPage(QWidget):
         self.opt_flow_cb.toggled.connect(self._on_opt_flow_toggled)
         self.sdxl_negative_edit.textChanged.connect(lambda _t: self._on_change())
         self._sync_face_state()
+        self._groups: dict[str, QGroupBox] = {gb.title(): gb for gb in body.findChildren(QGroupBox)}
+        if groups is not None:
+            self.set_visible_groups(groups)
+        self._sync_audio_state()
+
+    # -- embedded-page helpers -------------------------------------------------
+
+    def group_titles(self) -> list[str]:
+        """Titles of the option groups on this page, in layout order."""
+        return list(self._groups)
+
+    def set_visible_groups(self, titles) -> None:
+        """Show only the named option groups (used when the page is embedded in Home)."""
+        keep = None if titles is None else set(titles)
+        for title, box in self._groups.items():
+            box.setVisible(keep is None or title in keep)
+
+    def set_preset_key(self, key: str) -> bool:
+        """Select the preset whose key is ``key`` without emitting preset_changed."""
+        idx = self.preset_combo.findData(key)
+        if idx < 0:
+            return False
+        self.preset_combo.blockSignals(True)
+        try:
+            self.preset_combo.setCurrentIndex(idx)
+        finally:
+            self.preset_combo.blockSignals(False)
+        self._update_preset_desc()
+        return True
+
+    def _sync_audio_state(self) -> None:
+        """Only the selected audio mode's options stay enabled; the rest is greyed out."""
+        enh = self.audio_enh_cb.isChecked()
+        gates = audio_mode_gates(self.audio_mode_combo.currentData())
+        den = enh and gates["denoise"]
+        sep = enh and gates["separate"]
+        ovt = enh and gates["overtone"]
+        steps = sep and self.audio_sr_model_combo.currentData() != "none"
+        for w in (self.audio_mode_combo, self.audio_mode_lbl):
+            w.setEnabled(enh)
+        for w in (self.audio_denoise_combo, self.audio_denoise_lbl):
+            w.setEnabled(den)
+        for w in (self.audio_separator_combo, self.audio_sep_lbl,
+                  self.audio_sr_model_combo, self.audio_sr_model_lbl):
+            w.setEnabled(sep)
+        for w in (self.audio_sr_steps_combo, self.audio_sr_steps_lbl):
+            w.setEnabled(steps)
+        for w in (self.audio_overtone_variant_combo, self.audio_overtone_lbl,
+                  self.audio_overtone_steps_combo, self.audio_overtone_steps_lbl):
+            w.setEnabled(ovt)
+        for w in (self.audio_source_edit, self.audio_browse_btn, self.audio_source_lbl):
+            w.setEnabled(enh)
 
     # -- model combos ---------------------------------------------------------
 
@@ -962,7 +1128,7 @@ class SettingsPage(QWidget):
             self.audio_source_edit.setText(path)
 
     def current_preset_key(self) -> str:
-        return PRESET_ORDER[self.preset_combo.currentIndex()]
+        return str(self.preset_combo.currentData() or "")
 
     # -- load / collect -----------------------------------------------------------
 
@@ -1049,15 +1215,21 @@ class SettingsPage(QWidget):
             self.ws_cb.setChecked(bool(getattr(s, "widescreen_enabled", False)))
             self._set_combo_by_data(self.ws_aspect_combo, getattr(s, "widescreen_target_aspect", "16:9"))
             self._set_combo_by_data(self.ws_mode_combo, getattr(s, "widescreen_mode", "anamorphic_smart"))
-            self.ws_outpaint_prompt_edit.setText(str(getattr(s, "widescreen_outpaint_prompt", "") or ""))
+            _txt = str(getattr(s, "widescreen_outpaint_prompt", "") or "")
+            if self.ws_outpaint_prompt_edit.text() != _txt:
+                self.ws_outpaint_prompt_edit.setText(_txt)
             self._set_combo_by_data(
                 self.ws_outpaint_res_combo, getattr(s, "widescreen_outpaint_resolution", "auto") or "auto"
             )
             self.ws_outpaint_seed_spin.setValue(int(getattr(s, "widescreen_outpaint_seed", 42) or 42))
             self.sdxl_hires_cb.setChecked(bool(getattr(s, "sdxl_hires_enabled", False)))
             self._set_combo_by_data(self.sdxl_hires_scale_combo, int(getattr(s, "sdxl_hires_scale", 1) or 1))
-            self.sdxl_prompt_edit.setText(str(getattr(s, "sdxl_prompt", "") or ""))
-            self.sdxl_negative_edit.setText(str(getattr(s, "sdxl_negative", "") or ""))
+            _txt = str(getattr(s, "sdxl_prompt", "") or "")
+            if self.sdxl_prompt_edit.text() != _txt:
+                self.sdxl_prompt_edit.setText(_txt)
+            _txt = str(getattr(s, "sdxl_negative", "") or "")
+            if self.sdxl_negative_edit.text() != _txt:
+                self.sdxl_negative_edit.setText(_txt)
             self.sdxl_denoise_spin.setValue(float(getattr(s, "sdxl_denoise", 0.30) or 0.30))
             self.sdxl_steps_spin.setValue(int(getattr(s, "sdxl_steps", 25) or 25))
             self.sdxl_cfg_spin.setValue(float(getattr(s, "sdxl_cfg", 5.0) or 5.0))
@@ -1108,7 +1280,9 @@ class SettingsPage(QWidget):
             self._set_combo_by_data(self.audio_separator_combo, getattr(s, "audio_separator", "demucs"))
             self._set_combo_by_data(self.audio_overtone_variant_combo, getattr(s, "audio_overtone_variant", "base"))
             self._set_combo_by_data(self.audio_overtone_steps_combo, int(getattr(s, "audio_overtone_steps", 2) or 2))
-            self.audio_source_edit.setText(str(getattr(s, "audio_source", "") or ""))
+            _txt = str(getattr(s, "audio_source", "") or "")
+            if self.audio_source_edit.text() != _txt:
+                self.audio_source_edit.setText(_txt)
             self.scene_cb.setChecked(bool(s.scene_split))
             self.keep_cb.setChecked(bool(s.keep_workspace))
             self._set_combo_by_data(self.order_combo, getattr(s, "stage_order", "fi_first"))
@@ -1119,6 +1293,7 @@ class SettingsPage(QWidget):
         finally:
             self._loading = False
         self._sync_face_state()
+        self._sync_audio_state()
         self._update_estimate()
 
     def collect(self) -> dict:
@@ -1302,6 +1477,7 @@ class SettingsPage(QWidget):
             return
         self._sync_manual()
         self._sync_face_state()
+        self._sync_audio_state()
         self._update_estimate()
         self.settings_changed.emit()
 

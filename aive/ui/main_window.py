@@ -163,7 +163,8 @@ class MainWindow(QMainWindow):
         self.home_page.clear_finished_clicked.connect(self._clear_finished)
         self.home_page.get_started_clicked.connect(self.get_started)
         self.home_page.make_sample_clicked.connect(self.make_sample)
-        self.home_page.template_selected.connect(self.on_preset_changed)
+        self.home_page.preset_selected.connect(self.on_preset_changed)
+        self.home_page.options_changed.connect(self.on_home_options_changed)
         self.home_page.settings_patch.connect(self.on_home_settings_patch)
         self.home_page.suggestions_applied.connect(self.on_home_settings_patch)
         self.home_page.analyze_requested.connect(self.on_analyze_requested)
@@ -179,7 +180,7 @@ class MainWindow(QMainWindow):
         # -- initial state -------------------------------------------------------------
         self.settings_page.load(self.settings)
         self.home_page.load(self.settings)
-        self.home_page.set_active_template(self.settings_page.current_preset_key())
+        self.home_page.set_preset_key(self.settings_page.current_preset_key())
         self._refresh_model_badges()
         self._update_first_run_card()
 
@@ -303,7 +304,9 @@ class MainWindow(QMainWindow):
             rows.append(row)
         self.home_page.set_queue(rows)
         pending = next((q for q in self.queue if q["status"] == "pending"), None)
-        self.settings_page.set_source_info(pending["info"] if pending and pending["info"] else (self.queue[0]["info"] if self.queue else None))
+        info = pending["info"] if pending and pending["info"] else (self.queue[0]["info"] if self.queue else None)
+        for sp in self._option_pages():
+            sp.set_source_info(info)
 
     # ---------------------------------------------------------------- settings
 
@@ -318,19 +321,32 @@ class MainWindow(QMainWindow):
 
         merged = apply_preset(dataclasses.asdict(self.settings), key)
         self.settings = Settings(**merged)
+        self.settings_page.set_preset_key(key)
         self.settings_page.load(self.settings)
+        self.home_page.set_preset_key(key)
         self.home_page.load(self.settings)
-        self.home_page.set_active_template(key)
         self._save_settings()
-        self.statusBar().showMessage(f"Template “{key}” applied", 5000)
+        self.statusBar().showMessage(f"Preset “{key}” applied", 5000)
         self._update_first_run_card()
 
-    def on_settings_changed(self) -> None:
-        d = self.settings_page.collect()
-        for k, v in d.items():
+    def _option_pages(self):
+        """Every SettingsPage mirroring the shared settings (Advanced + the Home tab panels)."""
+        return (self.settings_page, self.home_page.video_options, self.home_page.image_options)
+
+    def _apply_patch(self, d: dict) -> None:
+        for k, v in (d or {}).items():
             if hasattr(self.settings, k):
                 setattr(self.settings, k, v)
         self._save_settings()
+
+    def on_settings_changed(self) -> None:
+        self._apply_patch(self.settings_page.collect())
+        self.home_page.load(self.settings)
+
+    def on_home_options_changed(self) -> None:
+        """A control in the Home tab options (embedded Advanced groups) changed."""
+        self._apply_patch(self.home_page.collect())
+        self.settings_page.load(self.settings)
         self.home_page.load(self.settings)
 
     def on_home_settings_patch(self, patch: dict) -> None:
@@ -435,7 +451,8 @@ class MainWindow(QMainWindow):
                 rows.append({"name": m.name, "cached": cached_weights_path(m) is not None})
         except Exception:  # pragma: no cover - manifest corruption
             pass
-        self.settings_page.refresh_models(rows)
+        for sp in self._option_pages():
+            sp.refresh_models(rows)
 
     # --------------------------------------------------------------- events
 
@@ -461,7 +478,8 @@ class MainWindow(QMainWindow):
                 self._set_banner(f"{g.get('gpu_name', 'NVIDIA GPU')} — CUDA ready{trt}{vram}")
             else:
                 self._set_banner("No NVIDIA GPU detected — AI models cannot run on this machine.", "warn")
-            self.settings_page.set_cuda_available(self._gpu_ok)
+            for sp in self._option_pages():
+                sp.set_cuda_available(self._gpu_ok)
             try:
                 self._vram_gb = float(g.get("vram_total_gb") or 0.0)
             except (TypeError, ValueError):
@@ -571,7 +589,8 @@ class MainWindow(QMainWindow):
             self.client.list_models()
 
         elif t == "models_listed":
-            self.settings_page.refresh_models(d.get("models") or [])
+            for sp in self._option_pages():
+                sp.refresh_models(d.get("models") or [])
             self._update_first_run_card()
 
         elif t == "sample_ready":

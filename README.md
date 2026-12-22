@@ -66,10 +66,13 @@ output on top.
   12-stem separation (slot-wise decoder patch keeps VRAM < 15 GB), **AudioSR** 48 kHz
   super-resolution with Demucs/DeFormer stems, and **Overtone** 48 kHz stereo bandwidth
   extension / codec restoration (mp3/wav/flac → m4a/flac/wav/mp3).
-- **Home workspace** with Video / Audio / Image tabs: drop a file, pick a template
-  card, or let *Analyze & suggest* read the file (resolution, fps, bitrate, audio,
-  sampled-frame noise) and your GPU VRAM and propose improvements; full settings
-  stay in **Advanced**. Audio-only jobs (mp3 / wav / flac → denoised 48 kHz
+- **Home workspace** with Video / Audio / Image tabs: drop a file and set the options
+  right below it — each tab shows the Advanced options for that media type (the Video
+  tab the whole page minus About, the Image tab only the image groups, the Audio tab a
+  compact panel where only the selected mode's options stay enabled), with the presets
+  in a combo instead of template cards — or let *Analyze & suggest* read the file
+  (resolution, fps, bitrate, audio, sampled-frame noise) and your GPU VRAM and propose
+  improvements; the same settings stay in **Advanced**. Audio-only jobs (mp3 / wav / flac → denoised 48 kHz
   m4a / flac / wav / mp3) and single-image jobs (PNG / JPEG / WebP via the frame
   models, SDXL HiRes Fix, face restoration, QA).
 - **Optimized end-to-end flow** (preset + *Temporal stability* group): pre-clean

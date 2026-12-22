@@ -256,12 +256,29 @@ run_image_pipeline`, everything else → the video pipeline (unchanged).
   AudioSR vs denoise vs 48 kHz; image tab: upscale, pre-clean (noise), optional SDXL
   detail pass. `apply_suggestions()` merges the checked rows' fields.
 - **Home workspace** (`aive/ui/pages/home_page.py`): media tabs (Video / Audio /
-  Image — `TEMPLATE_SETS` in `presets.py`), queue filtered per tab, template cards,
-  Analyze & suggest panel, extras toggles (face, face temporal, audio + mode,
-  widescreen, 3D, depth) and per-kind output controls; all controls emit
-  `settings_patch` / `suggestions_applied` and write the same `Settings` fields as
-  the Advanced page (`on_home_settings_patch`). `_start_next()` picks the output
-  extension by kind: `container` | `audio_output_format` | `image_output_format`.
+  Image — `TEMPLATE_SETS` in `presets.py`), queue filtered per tab, Analyze & suggest
+  panel, and **no template cards**: under the queue the tab embeds the options of that
+  media type in a scroll area. Video = a `SettingsPage(scroll=False, preset_keys=template_keys("video"))`
+  with every group except `GROUP_ABOUT`; Image = `SettingsPage(scroll=False,
+  preset_keys=template_keys("image"), groups=IMAGE_GROUPS)` where `IMAGE_GROUPS =
+  (Upscale, SDXL HiRes Fix, Artifact detection & repair, Widescreen expansion, Face
+  restoration, Image output)` (the Output group was split: `Output` = container/codec/
+  CRF/audio passthrough/HDR10, `Image output` = format/quality); Audio = the compact
+  audio panel (`audio_enh_cb`, output format, mode, denoiser, separator, AudioSR
+  model/steps, Overtone variant/steps) whose rows are gated by `audio_mode_gates(mode)`
+  in both this panel and the Advanced audio group: the selected mode's controls *and
+  labels* stay enabled, every other mode's row is greyed (AudioSR Steps also when the
+  model is `none`), the output format always stays enabled. Changes in the embedded
+  page emit `options_changed` -> `MainWindow.on_home_options_changed` (collect ->
+  settings -> reload Advanced + Home); audio-panel changes emit `settings_patch`; the
+  embedded preset combos emit `preset_selected` -> `on_preset_changed`, which syncs all
+  preset combos (`SettingsPage.set_preset_key`, no signal). `SettingsPage` gained
+  `scroll=`, `preset_keys=`, `groups=` constructor args, `group_titles()`,
+  `set_visible_groups()`, `_groups` (title -> QGroupBox) and a `_tight(combo, chars)`
+  helper for long-labelled combos plus shortened checkbox labels so the options page
+  minimum width is ~866 px (was ~1690 px -> horizontal scrolling on Home/Advanced).
+  `_start_next()` picks the output extension by kind: `container` |
+  `audio_output_format` | `image_output_format`.
 
 ---
 

@@ -1,6 +1,8 @@
-"""Home workspace (media tabs, template cards, extras, Analyze & suggest) and main-window wiring."""
+"""Home workspace (media tabs, embedded Advanced options, Audio panel gating, suggestions)
+and main-window wiring."""
 from __future__ import annotations
 
+import dataclasses
 import os
 import subprocess
 
@@ -17,6 +19,15 @@ from aive.config import Settings  # noqa: E402
 from aive.core.suggest import Suggestion  # noqa: E402
 from aive.stages.ingest import find_ffmpeg  # noqa: E402
 from aive.ui.pages.home_page import HomePage  # noqa: E402
+from aive.ui.pages.settings_page import (  # noqa: E402
+    GROUP_ABOUT,
+    GROUP_AUDIO,
+    GROUP_IMAGE_OUTPUT,
+    GROUP_INTERP,
+    GROUP_OUTPUT,
+    IMAGE_GROUPS,
+    SettingsPage,
+)
 from aive.ui.presets import PRESETS, TEMPLATE_SETS, template_keys  # noqa: E402
 
 
@@ -33,6 +44,10 @@ def home(qapp):
     page.deleteLater()
 
 
+def _visible_groups(page: SettingsPage) -> list[str]:
+    return [t for t, box in page._groups.items() if box.isVisibleTo(page)]
+
+
 def test_templates_cover_all_media_tabs():
     assert set(TEMPLATE_SETS) == {"video", "audio", "image"}
     for kind, keys in TEMPLATE_SETS.items():
@@ -42,58 +57,97 @@ def test_templates_cover_all_media_tabs():
     assert "audio_speech" in TEMPLATE_SETS["audio"] and "image_detail" in TEMPLATE_SETS["image"]
 
 
-def test_home_tabs_and_template_cards(home):
+def test_home_tabs_show_the_options_for_the_kind(home):
     assert home.tabs.count() == 3
     assert [home.tabs.tabText(i) for i in range(3)] == ["Video", "Audio", "Image / photo"]
     assert home.current_kind() == "video"
-    assert set(home._template_buttons) == set(TEMPLATE_SETS["video"])
-    assert home.extras_box.isVisibleTo(home) and not home.audio_panel.isVisibleTo(home)
 
+    # Video tab: the full Advanced options (no cards), every group except About, video presets
+    assert home.video_options.isVisibleTo(home)
+    assert not home.audio_box.isVisibleTo(home) and not home.image_options.isVisibleTo(home)
+    groups = _visible_groups(home.video_options)
+    assert GROUP_ABOUT not in groups and GROUP_AUDIO in groups and GROUP_INTERP in groups
+    assert len(groups) == len(set(home.video_options.group_titles())) - 1
+    video_keys = [home.video_options.preset_combo.itemData(i)
+                  for i in range(home.video_options.preset_combo.count())]
+    assert video_keys == template_keys("video")
+    for attr in ("sr_cb", "sr_combo", "fi_cb", "face_cb", "ws_cb", "depth_cb", "stereo_cb",
+                 "order_combo", "codec_combo", "crf_spin", "audio_enh_cb", "backend_combo"):
+        assert hasattr(home.video_options, attr), attr
+
+    # Audio tab: the compact audio panel (no embedded Advanced page)
     home.show_tab("audio")
     assert home.current_kind() == "audio"
-    # Audio tab: no template cards, the full audio options instead (same fields as Advanced)
-    assert home._template_buttons == {}
-    assert home.templates_wrap.isVisibleTo(home) is False and home.tpl_head.isVisibleTo(home) is False
-    assert home.audio_panel.isVisibleTo(home) and not home.extras_box.isVisibleTo(home)
+    assert home.audio_box.isVisibleTo(home)
+    assert not home.video_options.isVisibleTo(home) and not home.image_options.isVisibleTo(home)
     assert home.audio_full_mode_combo.count() == 7
     assert home.audio_denoise_combo.count() == 3 and home.audio_separator_combo.count() == 5
     assert home.audio_sr_model_combo.count() == 3 and home.audio_sr_steps_combo.count() == 4
     assert home.audio_fmt_combo.count() == 5
 
+    # Image tab: only the image-relevant Advanced groups + the image presets
     home.show_tab("image")
     assert home.current_kind() == "image"
-    assert set(home._template_buttons) == set(TEMPLATE_SETS["image"])
-    assert home.templates_wrap.isVisibleTo(home) and home.tpl_head.isVisibleTo(home)
-    assert home.image_opts.isVisibleTo(home) and not home.audio_panel.isVisibleTo(home)
+    assert home.image_options.isVisibleTo(home) and not home.audio_box.isVisibleTo(home)
+    assert _visible_groups(home.image_options) == list(IMAGE_GROUPS)
+    assert GROUP_IMAGE_OUTPUT in IMAGE_GROUPS and GROUP_OUTPUT not in IMAGE_GROUPS
+    image_keys = [home.image_options.preset_combo.itemData(i)
+                  for i in range(home.image_options.preset_combo.count())]
+    assert image_keys == template_keys("image")
 
 
-def test_audio_tab_full_options_sync_and_gating(home):
+def test_audio_tab_mode_gating_greys_out_the_other_options(home):
     patches: list[dict] = []
     home.settings_patch.connect(patches.append)
     home.show_tab("audio")
     home.load(Settings(audio_enhance_enabled=False))
+    assert patches == []
     assert home.audio_enh_cb.isChecked() is False
     assert home.audio_full_mode_combo.isEnabled() is False  # gated by the enable checkbox
+    assert home.aud_mode_lbl.isEnabled() is False
+    assert home.aud_output_lbl.isEnabled()  # output format always applies
+    assert home.audio_fmt_combo.isEnabled()
+
     home.audio_enh_cb.setChecked(True)
-    assert home.audio_full_mode_combo.isEnabled() is True
+    assert home.audio_full_mode_combo.isEnabled() is True and home.aud_mode_lbl.isEnabled()
     assert patches and patches[-1]["audio_enhance_enabled"] is True
-    assert home.audio_cb.isChecked() is True  # mirrored into the video extras
-    # separate_sr_* mode enables separator / AudioSR controls, disables the denoiser
-    home.audio_full_mode_combo.setCurrentIndex(home.audio_full_mode_combo.findData("separate_sr_remix"))
-    assert home.audio_separator_combo.isEnabled() and home.audio_sr_model_combo.isEnabled()
-    assert home.audio_sr_steps_combo.isEnabled() and home.audio_denoise_combo.isEnabled() is False
-    assert home.audio_mode_combo.currentData() == "separate_sr_remix"  # video extras mirrored
-    home.audio_separator_combo.setCurrentIndex(home.audio_separator_combo.findData("deformer_m"))
-    home.audio_sr_model_combo.setCurrentIndex(home.audio_sr_model_combo.findData("speech"))
-    home.audio_sr_steps_combo.setCurrentIndex(home.audio_sr_steps_combo.findData(100))
-    home.audio_fmt_combo.setCurrentIndex(home.audio_fmt_combo.findData("flac"))
-    p = patches[-1]
-    assert p["audio_separator"] == "deformer_m" and p["audio_sr_model"] == "speech"
-    assert p["audio_sr_steps"] == 100 and p["audio_output_format"] == "flac"
-    # denoise mode enables the denoiser instead
+
+    # denoise mode: denoiser enabled, everything of the other modes greyed (controls + labels)
     home.audio_full_mode_combo.setCurrentIndex(home.audio_full_mode_combo.findData("denoise_upsample48k"))
-    assert home.audio_denoise_combo.isEnabled() and home.audio_separator_combo.isEnabled() is False
-    # load reflects every audio field (incl. multichannel, absent from the video extras list)
+    assert home.audio_denoise_combo.isEnabled() and home.aud_denoise_lbl.isEnabled()
+    for w in (home.audio_separator_combo, home.aud_sep_lbl, home.audio_sr_model_combo, home.aud_srmodel_lbl,
+              home.audio_sr_steps_combo, home.aud_srsteps_lbl,
+              home.audio_overtone_variant_combo, home.aud_overtone_lbl,
+              home.audio_overtone_steps_combo, home.aud_overtone_steps_lbl):
+        assert w.isEnabled() is False
+
+    # separate_sr_* mode: separator + AudioSR model/steps enabled, denoiser greyed
+    home.audio_full_mode_combo.setCurrentIndex(home.audio_full_mode_combo.findData("separate_sr_remix"))
+    assert home.audio_separator_combo.isEnabled() and home.aud_sep_lbl.isEnabled()
+    assert home.audio_sr_model_combo.isEnabled() and home.aud_srmodel_lbl.isEnabled()
+    assert home.audio_sr_steps_combo.isEnabled() and home.aud_srsteps_lbl.isEnabled()
+    assert home.audio_denoise_combo.isEnabled() is False and home.aud_denoise_lbl.isEnabled() is False
+    assert home.audio_overtone_variant_combo.isEnabled() is False
+    home.audio_sr_model_combo.setCurrentIndex(home.audio_sr_model_combo.findData("none"))
+    assert home.audio_sr_steps_combo.isEnabled() is False  # no AudioSR -> no steps
+    home.audio_sr_model_combo.setCurrentIndex(home.audio_sr_model_combo.findData("speech"))
+
+    # overtone mode: only the Overtone variant/steps are enabled
+    home.audio_full_mode_combo.setCurrentIndex(home.audio_full_mode_combo.findData("overtone"))
+    assert home.audio_overtone_variant_combo.isEnabled() and home.aud_overtone_lbl.isEnabled()
+    assert home.audio_overtone_steps_combo.isEnabled() and home.aud_overtone_steps_lbl.isEnabled()
+    for w in (home.audio_denoise_combo, home.audio_separator_combo, home.audio_sr_model_combo,
+              home.audio_sr_steps_combo):
+        assert w.isEnabled() is False
+
+    # loudnorm has no mode options at all: every mode-specific row is greyed
+    home.audio_full_mode_combo.setCurrentIndex(home.audio_full_mode_combo.findData("loudnorm"))
+    for w in (home.audio_denoise_combo, home.audio_separator_combo, home.audio_sr_model_combo,
+              home.audio_sr_steps_combo, home.audio_overtone_variant_combo, home.audio_overtone_steps_combo):
+        assert w.isEnabled() is False
+    assert home.audio_fmt_combo.isEnabled()
+
+    # collect reflects the audio fields
     home.load(Settings(audio_enhance_enabled=True, audio_enhance_mode="separate_sr_multichannel",
                        audio_denoise="afftdn", audio_separator="deformer_paper", audio_sr_model="none",
                        audio_sr_steps=200, audio_output_format="opus"))
@@ -103,67 +157,96 @@ def test_audio_tab_full_options_sync_and_gating(home):
     assert data["audio_sr_model"] == "none" and data["audio_sr_steps"] == 200
     assert data["audio_output_format"] == "opus"
     assert home.audio_full_mode_combo.currentData() == "separate_sr_multichannel"
-    # changing the video-extras mode mirrors back into the panel
-    home.show_tab("video")
-    home.audio_mode_combo.setCurrentIndex(home.audio_mode_combo.findData("loudnorm"))
-    assert home.audio_full_mode_combo.currentData() == "loudnorm"
+    assert data["audio_enhance_mode"] in {home.audio_full_mode_combo.itemData(i)
+                                          for i in range(home.audio_full_mode_combo.count())}
+
+
+def test_settings_page_audio_gating_and_embedding(qapp):
+    """The Advanced page gets the same mode gating; the embedded-page helpers work."""
+    sp = SettingsPage(scroll=False)
+    assert "Image output" in sp.group_titles() and GROUP_IMAGE_OUTPUT in sp._groups
+    # rows are narrow enough to embed without horizontal scrolling
+    assert sp.minimumSizeHint().width() < 1000
+
+    sp.load(Settings(audio_enhance_enabled=True, audio_enhance_mode="separate_sr_remix"))
+    assert sp.audio_mode_combo.isEnabled() and sp.audio_separator_combo.isEnabled()
+    assert sp.audio_sr_model_combo.isEnabled() and sp.audio_denoise_combo.isEnabled() is False
+    assert sp.audio_denoise_lbl.isEnabled() is False and sp.audio_sep_lbl.isEnabled()
+    assert sp.audio_overtone_variant_combo.isEnabled() is False
+    sp.audio_mode_combo.setCurrentIndex(sp.audio_mode_combo.findData("overtone"))
+    assert sp.audio_overtone_variant_combo.isEnabled() and sp.audio_overtone_lbl.isEnabled()
+    assert sp.audio_separator_combo.isEnabled() is False
+    sp.audio_enh_cb.setChecked(False)
+    assert sp.audio_mode_combo.isEnabled() is False and sp.audio_overtone_variant_combo.isEnabled() is False
+
+    # visible groups + preset combo control (what the Home tabs use)
+    sp2 = SettingsPage(scroll=False, preset_keys=[], groups=IMAGE_GROUPS)
+    assert _visible_groups(sp2) == list(IMAGE_GROUPS)
+    assert sp2.preset_combo.count() == 0 and not sp2.preset_combo.isVisibleTo(sp2)
+    sp2.set_visible_groups(None)
+    assert len(_visible_groups(sp2)) == len(sp2.group_titles())
+    sp3 = SettingsPage(scroll=False)
+    assert sp3.set_preset_key("optimized") is True and sp3.current_preset_key() == "optimized"
+    assert sp3.set_preset_key("not-a-preset") is False
+    sp.deleteLater()
+    sp2.deleteLater()
+    sp3.deleteLater()
 
 
 def test_home_minimum_width_fits_screen(home):
-    """Long template descriptions must not widen the window (regression: 7894 px min width)."""
+    """The embedded options must not widen the window past the screen (regression: 7894 px)."""
     for kind in ("video", "audio", "image"):
         home.show_tab(kind)
         assert home.minimumSizeHint().width() < 1000, kind
-        for key, btn in home._template_buttons.items():
-            assert "\n" not in btn.text(), key  # label only; description is a wrapped label
-            assert len(btn.text()) < 40, key
-    home.show_tab("video")
-    assert home.templates_grid.count() == len(TEMPLATE_SETS["video"])
+    assert home.video_options.minimumSizeHint().width() < 1000
+    assert home.image_options.minimumSizeHint().width() < 1000
 
 
-def test_template_click_emits_key(home):
-    got = []
-    home.template_selected.connect(got.append)
-    home._template_buttons["video_old_tv"].click()
+def test_preset_combo_emits_and_can_be_set(home):
+    got: list[str] = []
+    home.preset_selected.connect(got.append)
+    combo = home.video_options.preset_combo
+    combo.setCurrentIndex(combo.findData("video_old_tv"))
     assert got == ["video_old_tv"]
-    home.set_active_template("video_old_tv")
-    assert home._template_buttons["video_old_tv"].isChecked() is True
+    home.set_preset_key("anime")
+    assert home.video_options.current_preset_key() == "anime"
+    assert got == ["video_old_tv"]  # set_preset_key does not emit
     home.show_tab("image")
-    home._template_buttons["image_detail"].click()
+    icombo = home.image_options.preset_combo
+    icombo.setCurrentIndex(icombo.findData("image_detail"))
     assert got[-1] == "image_detail"
-    home.show_tab("audio")
-    assert home._template_buttons == {}  # no templates on the Audio tab
 
 
-def test_extras_patch_and_load_round_trip(home):
+def test_embedded_options_change_emits_and_round_trips(home):
+    changed: list[int] = []
     patches: list[dict] = []
+    home.options_changed.connect(lambda: changed.append(1))
     home.settings_patch.connect(patches.append)
-    home.load(Settings(face_enabled=False, face_temporal_flow=True, audio_enhance_enabled=False,
-                       widescreen_enabled=False, stereo_enabled=False, depth_enabled=False,
-                       audio_output_format="flac", image_output_format="webp", image_quality=88))
-    assert patches == []  # load emits nothing
-    assert home.face_temporal_cb.isEnabled() is False  # needs face restoration
-    home.face_cb.setChecked(True)
-    assert home.face_temporal_cb.isEnabled() is True
-    assert patches and patches[-1]["face_enabled"] is True
-    home.audio_cb.setChecked(True)
-    home.audio_mode_combo.setCurrentIndex(home.audio_mode_combo.findData("loudnorm"))
-    assert patches[-1]["audio_enhance_enabled"] is True
-    assert patches[-1]["audio_enhance_mode"] == "loudnorm"
-    home.show_tab("audio")
-    home.audio_fmt_combo.setCurrentIndex(home.audio_fmt_combo.findData("mp3"))
-    assert patches[-1]["audio_output_format"] == "mp3"
-    home.show_tab("image")
-    home.image_fmt_combo.setCurrentIndex(home.image_fmt_combo.findData("jpeg"))
-    home.image_quality_spin.setValue(80)
-    assert patches[-1]["image_output_format"] == "jpeg" and patches[-1]["image_quality"] == 80
-    data = home.collect()
-    assert data["face_enabled"] and data["face_temporal_flow"] and data["audio_enhance_mode"] == "loudnorm"
-    assert data["audio_output_format"] == "mp3" and data["image_output_format"] == "jpeg"
-    # every field the Home controls owns is a Settings field
-    import dataclasses
+    home.load(Settings(sr_enabled=False, face_enabled=False, face_temporal_flow=True,
+                       audio_enhance_enabled=False, stereo_enabled=False, image_output_format="webp",
+                       image_quality=88))
+    assert changed == [] and patches == []  # load emits nothing
+    assert home.video_options.face_cb.isChecked() is False
+    # 0.0-valued / off-valued settings survive load
+    assert home.video_options.face_temporal_cb.isCheckable() is True
 
-    assert set(data) <= {f.name for f in dataclasses.fields(Settings)}
+    home.video_options.face_cb.setChecked(True)
+    assert changed, "changing a control in the embedded options must emit options_changed"
+    assert home.collect()["face_enabled"] is True
+    assert home.video_options.face_temporal_cb.isEnabled() is True  # temporal needs face on
+
+    home.show_tab("image")
+    home.image_options.image_fmt_combo.setCurrentIndex(home.image_options.image_fmt_combo.findData("jpeg"))
+    home.image_options.image_quality_spin.setValue(80)
+    data = home.collect()
+    assert data["image_output_format"] == "jpeg" and data["image_quality"] == 80
+
+    home.show_tab("audio")
+    home.audio_enh_cb.setChecked(True)
+    home.audio_full_mode_combo.setCurrentIndex(home.audio_full_mode_combo.findData("loudnorm"))
+    assert patches and patches[-1]["audio_enhance_enabled"] is True
+    assert patches[-1]["audio_enhance_mode"] == "loudnorm"
+    assert set(home.collect()) <= {f.name for f in dataclasses.fields(Settings)}
 
 
 def test_queue_filter_selection_and_current_path(home):
@@ -248,27 +331,53 @@ def test_main_window_home_wiring(qapp, tmp_path):
         assert len(win.home_page._suggestions) == 1
         assert win.home_page._suggestions[0].key == "audio_sr"
         assert "22050 Hz" in win.home_page.analyze_status.text()
-        # applying suggestions patches the shared settings + refreshes the Advanced page
+        # applying suggestions patches the shared settings + refreshes the Advanced page + Home panel
         win.on_home_settings_patch(win.home_page.suggestion_patch())
         assert win.settings.audio_enhance_enabled is True
         assert win.settings.audio_enhance_mode == "separate_sr_remix"
         assert win.settings_page.audio_enh_cb.isChecked() is True
         assert win.settings_page.audio_mode_combo.currentData() == "separate_sr_remix"
+        assert win.home_page.audio_full_mode_combo.currentData() == "separate_sr_remix"
 
-        # extras toggles on Home patch the same settings
-        win.on_home_settings_patch({"stereo_enabled": True})
-        assert win.settings.stereo_enabled is True
-        assert win.settings_page.stereo_cb.isChecked() is True
+        # a change in the embedded Video options patches settings + the Advanced page
+        win.home_page.show_tab("video")
+        win.home_page.video_options.sr_cb.setChecked(True)
+        assert win.settings.sr_enabled is True
+        assert win.settings_page.sr_cb.isChecked() is True
+        assert win.home_page.video_options.sr_cb.isChecked() is True
+        # ... and the other way round
+        win.settings_page.stereo_cb.setChecked(True)
+        assert win.home_page.video_options.stereo_cb.isChecked() is True
 
-        # a template card applies its preset (audio_speech -> denoise + 48 kHz)
-        win.on_preset_changed("audio_speech")
-        assert win.settings.audio_enhance_enabled is True
-        assert win.settings.audio_enhance_mode == "denoise_upsample48k"
-        assert win.settings.audio_output_format == "m4a"
-        assert win.settings_page.audio_enh_cb.isChecked() is True
-        # and the video template list still works through the Settings preset combo
-        win.on_preset_changed("anime")
+        # the embedded image options drive the image fields
+        win.home_page.show_tab("image")
+        win.home_page.image_options.image_fmt_combo.setCurrentIndex(
+            win.home_page.image_options.image_fmt_combo.findData("webp"))
+        assert win.settings.image_output_format == "webp"
+        assert win.settings_page.image_fmt_combo.currentData() == "webp"
+
+        # a preset picked on the Home video tab applies + syncs both preset combos
+        vcombo = win.home_page.video_options.preset_combo
+        vcombo.setCurrentIndex(vcombo.findData("fast_preview"))
+        assert win.settings.fi_enabled is False
+        vcombo.setCurrentIndex(vcombo.findData("anime"))
         assert win.settings.sr_model == "shufflecugan_x2" and win.settings.fi_enabled is True
+        assert win.settings_page.preset_combo.currentData() == "anime"
+        assert win.settings_page.sr_combo.currentData() == "shufflecugan_x2"
+        # a preset picked on the Advanced page drives the Home video panel too
+        scombo = win.settings_page.preset_combo
+        scombo.setCurrentIndex(scombo.findData("optimized"))
+        assert win.settings.optimized_flow is True
+        assert win.home_page.video_options.opt_flow_cb.isChecked() is True
+        assert win.home_page.video_options.current_preset_key() == "optimized"
+
+        # an image preset applies via the image tab preset combo (not in the video preset list)
+        win.home_page.show_tab("image")
+        icombo = win.home_page.image_options.preset_combo
+        icombo.setCurrentIndex(icombo.findData("image_detail"))
+        assert win.settings.sdxl_hires_enabled is True
+        assert win.settings_page.sdxl_hires_cb.isChecked() is True
+
         # output extension by media kind (used by _start_next)
         from aive.ui.main_window import unique_output_path
 

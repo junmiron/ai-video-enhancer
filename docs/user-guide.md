@@ -52,18 +52,17 @@ detail option).
 
 1. **Home** → pick a media tab (the tab follows the file you drop). Add files — they
    form a queue; each row shows its status and the source facts.
-2. Pick a **template card** (one click = a preset for that media type), or use
-   **Analyze & suggest**: it reads the file's technical facts (resolution, fps,
+2. Set the options right below the file list: every tab shows the **Advanced options
+   that apply to that media type** (no template cards) — the same controls as the
+   **Advanced** page, one source of truth. The **Preset** combo at the top applies a
+   ready-made set (see [Presets](#presets)); every control stays editable afterwards.
+3. Or use **Analyze & suggest**: it reads the file's technical facts (resolution, fps,
    bitrate, audio sample rate/channels, a sampled-frame noise estimate) and your GPU
    VRAM, then proposes improvements as tickable rows with reasons — e.g. "Upscale x4
    — 320×240 source", "Interpolate 10 → 60 fps", "Pre-clean + deflicker + grain —
    sampled frames are noisy", "Audio: denoise + AudioSR speech → 48 kHz". Tick what
    you want and press **Apply suggestions**. Content type (anime vs live action) is
-   chosen by the template, not guessed.
-- **Extras** on Home (same switches as Advanced): face restoration (+ temporal
-   workflow), audio improvements (+ mode), widescreen, 3D stereoscopy, depth map.
-   The Audio tab shows the full audio options (no template cards), the Image tab
-   PNG / JPEG / WebP + quality.
+   chosen by the preset, not guessed.
 4. Click **Enhance all**. The Processing page shows per-stage progress, overall
    ETA, VRAM/RAM meters and a live log. *Pause / Resume / Cancel* work at any
    time; cancelling is safe — finished jobs are never touched.
@@ -79,18 +78,34 @@ detail option).
 | **Audio** | mp3, wav, flac, m4a, aac, ogg, opus, wma, aiff | audio enhancement only: RNNoise / afftdn denoise, 48 kHz resample, loudnorm, AudioSR + Demucs/DeFormer stems | audio-only file (`audio_output_format`: m4a AAC 256k, flac, wav, mp3, opus) |
 | **Image** | png, jpg, webp, bmp, tif | the frame stages on the single image: widescreen, upscale (frame models + per-frame engines incl. SDXL HiRes Fix), face restoration, QA | PNG / JPEG / WebP (`image_output_format`, `image_quality`) |
 
-**Audio tab** — no template cards: the full audio options are shown directly (the same
-fields as the Advanced page): *Enhance the audio* checkbox, **Mode** (denoise / 48 kHz
-upsampling / denoise + 48 kHz / loudnorm / separate stems + AudioSR remix or
-multichannel), **Denoiser** (RNNoise gentle/stronger, afftdn), **Separator** (Demucs or
-a DeFormer checkpoint), **AudioSR model** (basic / speech / none) + **Steps**, and the
-**Output** format (m4a / flac / wav / mp3 / opus). The controls are gated by the mode:
-denoiser only for the denoise modes, separator + AudioSR only for the `separate_sr_*`
-modes. Leave *Enhance the audio* off to just convert the format. *Analyze & suggest*
-still works on the Audio tab.
+**Video tab** — the full set of Advanced options, grouped exactly like the Advanced
+page: Upscale (Pass 1 / Pass 2 + scale), SDXL HiRes Fix, Temporal stability (optimized
+flow, pre-clean, Lanczos anchor, deflicker, grain), Frame interpolation, Artifact
+detection & repair, Widescreen expansion, Face restoration (+ temporal workflow),
+Depth map & 3D stereoscopy, Output (container, codec, CRF, audio passthrough, HDR10),
+Audio enhancement, Advanced (scene cuts, workspace, stage order) and the inference
+backend. The Preset combo lists the video presets, including *Old TV / VHS series* and
+*Home video*. The About box (version, model manager, update check) stays on the
+Advanced page only.
 
-**Image tab** templates: *Anime image x2*, *Photo restore x4*, *Old photo (face +
-denoise)*, *AI detail pass (SDXL HiRes Fix 1×)*.
+**Audio tab** — the compact audio panel (same fields as the Advanced audio group):
+*Enhance the audio* checkbox, **Output** format (m4a / flac / wav / mp3 / opus),
+**Mode** (denoise / 48 kHz upsampling / denoise + 48 kHz / loudnorm / separate stems +
+AudioSR remix or multichannel / Overtone), **Denoiser** (RNNoise gentle/stronger,
+afftdn), **Separator** (Demucs or a DeFormer checkpoint), **AudioSR model** (basic /
+speech / none) + **Steps**, and **Overtone** (base / small) + **Steps**. Only the
+selected mode's options are enabled — the rows of the other modes (controls *and*
+labels) are greyed out: denoiser for the denoise modes, separator + AudioSR model for
+the `separate_sr_*` modes (Steps also greys out when the AudioSR model is `none`),
+Overtone variant + steps for the `overtone` mode, nothing extra for `upsample48k` /
+`loudnorm`. The Output format always stays enabled. Leave *Enhance the audio* off to
+just convert the format. *Analyze & suggest* still works on the Audio tab.
+
+**Image tab** — the Advanced groups that apply to a single image: Upscale, SDXL HiRes
+Fix, Artifact detection & repair, Widescreen expansion, Face restoration and **Image
+output** (PNG / JPEG / WebP + quality). Its Preset combo lists the image presets:
+*Anime image x2*, *Photo restore x4*, *Old photo (face + denoise)*, *AI detail pass
+(SDXL HiRes Fix 1×)*.
 
 ## Presets
 
