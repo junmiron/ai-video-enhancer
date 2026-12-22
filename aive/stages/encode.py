@@ -291,3 +291,59 @@ def stream_copy_passthrough(src: str | Path, out_path: str | Path) -> Path:
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg passthrough failed (rc={proc.returncode}): {proc.stderr[:3000]}")
     return Path(out_path)
+
+
+# --------------------------------------------------------------- audio-only out
+
+AUDIO_OUTPUT_FORMATS = ("m4a", "flac", "wav", "mp3", "opus")
+
+
+def encode_audio(src: str | Path, out_path: str | Path, fmt: str = "m4a", bitrate_k: int = 256) -> Path:
+    """Encode an audio source (any file with an audio stream) to an audio-only file."""
+    fmt = (fmt or "m4a").lower()
+    if fmt not in AUDIO_OUTPUT_FORMATS:
+        raise ValueError(f"Unknown audio output format {fmt!r} (known: {', '.join(AUDIO_OUTPUT_FORMATS)})")
+    codec = {
+        "m4a": ["-c:a", "aac", "-b:a", f"{int(bitrate_k)}k"],
+        "flac": ["-c:a", "flac", "-compression_level", "8"],
+        "wav": ["-c:a", "pcm_s24le"],
+        "mp3": ["-c:a", "libmp3lame", "-b:a", "320k"],
+        "opus": ["-c:a", "libopus", "-b:a", "192k"],
+    }[fmt]
+    cmd = [find_ffmpeg(), "-v", "error", "-y", "-i", str(src), "-vn", "-sn", "-dn", *codec, str(out_path)]
+    proc = run_hidden(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffmpeg audio encode failed (rc={proc.returncode}): {proc.stderr[:3000]}")
+    return Path(out_path)
+
+
+# -------------------------------------------------------------------- images
+
+IMAGE_OUTPUT_FORMATS = ("png", "jpeg", "webp")
+
+
+def decode_image(path: str | Path) -> np.ndarray:
+    """Decode an image to an RGB uint8 array (EXIF orientation applied)."""
+    from PIL import Image, ImageOps
+
+    with Image.open(path) as im:
+        im = ImageOps.exif_transpose(im)
+        return np.asarray(im.convert("RGB"), dtype=np.uint8).copy()
+
+
+def encode_image(frame: np.ndarray, out_path: str | Path, fmt: str = "png", quality: int = 95) -> Path:
+    """Save an RGB uint8 frame as PNG / JPEG / WebP."""
+    from PIL import Image
+
+    fmt = (fmt or "png").lower()
+    if fmt not in IMAGE_OUTPUT_FORMATS:
+        raise ValueError(f"Unknown image output format {fmt!r} (known: {', '.join(IMAGE_OUTPUT_FORMATS)})")
+    img = Image.fromarray(np.ascontiguousarray(frame))
+    q = max(1, min(100, int(quality)))
+    if fmt == "jpeg":
+        img.save(str(out_path), format="JPEG", quality=q, subsampling=0)
+    elif fmt == "webp":
+        img.save(str(out_path), format="WEBP", quality=q, method=4)
+    else:
+        img.save(str(out_path), format="PNG", compress_level=6)
+    return Path(out_path)

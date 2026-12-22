@@ -111,6 +111,12 @@ def test_preset_stage_orders():
     # Design §3.1: the Live Action preset exposes upscale-first as its quality default.
     out = apply_preset(dict(DEFAULTS), "live_action")
     assert out["stage_order"] == "sr_first"
-    # Every preset declares an explicit order (no silent defaults).
-    for key, p in PRESETS.items():
-        assert p["fields"].get("stage_order") in ("fi_first", "sr_first"), key
+    # Every video template declares an explicit order (no silent defaults);
+    # audio / image templates do not run the video stage chain and need none.
+    from aive.ui.presets import TEMPLATE_SETS
+
+    for key in TEMPLATE_SETS["video"]:
+        assert PRESETS[key]["fields"].get("stage_order") in ("fi_first", "sr_first"), key
+    for kind in ("audio", "image"):
+        for key in TEMPLATE_SETS[kind]:
+            assert PRESETS[key]["fields"], key

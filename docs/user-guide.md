@@ -45,14 +45,44 @@ and retry. A broken runtime is rebuilt with `ai-video-enhancer.exe --repair`.
 
 ## Basic workflow
 
-1. **Home**: add one or more videos (they form a queue; each row shows its status).
-2. Pick a **preset** in Settings (or just use the default — Anime).
-3. Click **Enhance all**. The Processing page shows per-stage progress, overall
+The app handles three media types: **Video**, **Audio** (mp3 / wav / flac / m4a /
+aac / ogg / opus) and **Image / photo** (png / jpg / webp / bmp / tif). **Home** is the
+workspace; **Advanced** is the full settings page (everything Home can set plus every
+detail option).
+
+1. **Home** → pick a media tab (the tab follows the file you drop). Add files — they
+   form a queue; each row shows its status and the source facts.
+2. Pick a **template card** (one click = a preset for that media type), or use
+   **Analyze & suggest**: it reads the file's technical facts (resolution, fps,
+   bitrate, audio sample rate/channels, a sampled-frame noise estimate) and your GPU
+   VRAM, then proposes improvements as tickable rows with reasons — e.g. "Upscale x4
+   — 320×240 source", "Interpolate 10 → 60 fps", "Pre-clean + deflicker + grain —
+   sampled frames are noisy", "Audio: denoise + AudioSR speech → 48 kHz". Tick what
+   you want and press **Apply suggestions**. Content type (anime vs live action) is
+   chosen by the template, not guessed.
+3. **Extras** on Home (same switches as Advanced): face restoration (+ temporal
+   workflow), audio improvements (+ mode), widescreen, 3D stereoscopy, depth map.
+   The Audio tab has an output-format choice (m4a / flac / wav / mp3 / opus), the
+   Image tab PNG / JPEG / WebP + quality.
+4. Click **Enhance all**. The Processing page shows per-stage progress, overall
    ETA, VRAM/RAM meters and a live log. *Pause / Resume / Cancel* work at any
-time; cancelling is safe — finished jobs are never touched.
-4. When done: the **Report** page shows what artifacts were found and fixed, and
+   time; cancelling is safe — finished jobs are never touched.
+5. When done: the **Report** page shows what artifacts were found and fixed, and
    the **Preview** page lets you compare before/after frame-by-frame with artifact
    markers on the timeline.
+
+### Media types
+
+| Tab | Input | What runs | Output |
+|---|---|---|---|
+| **Video** | mp4, mkv, mov, avi, webm, ts, m2ts, wmv, flv | the full video pipeline (upscale, interpolation, face, QA, widescreen, audio, 3D, depth) | video (`container`, `output_codec`, `crf`) |
+| **Audio** | mp3, wav, flac, m4a, aac, ogg, opus, wma, aiff | audio enhancement only: RNNoise / afftdn denoise, 48 kHz resample, loudnorm, AudioSR + Demucs/DeFormer stems | audio-only file (`audio_output_format`: m4a AAC 256k, flac, wav, mp3, opus) |
+| **Image** | png, jpg, webp, bmp, tif | the frame stages on the single image: widescreen, upscale (frame models + per-frame engines incl. SDXL HiRes Fix), face restoration, QA | PNG / JPEG / WebP (`image_output_format`, `image_quality`) |
+
+Audio templates: *Speech / voice cleanup* (RNNoise + 48 kHz), *Music restore*
+(Demucs stems + AudioSR), *Loudness / format only* (loudnorm). Image templates:
+*Anime image x2*, *Photo restore x4*, *Old photo (face + denoise)*, *AI detail pass
+(SDXL HiRes Fix 1×)*.
 
 ## Presets
 
@@ -64,6 +94,8 @@ the settings panel, and your tweaks survive switching presets for unrelated grou
 | **Anime** (default) | ShuffleCUGAN x2 | RIFE 4.25 → 60 fps, light de-duplication of held frames | auto + AI repairs | H.265 10-bit anime profile, CRF 19 | Interpolate-first (fast, TAS-proven order). Depth model when enabled: Limbo v2 |
 | **Live Action** | Real-ESRGAN x4plus (x2) | RIFE 4.25 → 60 fps, no de-duplication | auto + AI repairs | H.265 10-bit anime profile, CRF 19 | Upscale-first: RIFE runs at target resolution for best motion fidelity (slower). Depth model when enabled: Depth-Anything V2 Small |
 | **Mixed / Unknown** | Real-ESRGAN x4plus (x2) | RIFE 4.25 ×2 multiplier | auto + AI repairs | H.265 10-bit anime profile, CRF 19 | Safe defaults when content type is unclear |
+| **Old TV / VHS series** | SeedVR2 x2 (single pass) | RIFE 4.25 → 60 fps, after the upscale | auto (no AI repairs) | H.265 10-bit anime profile, CRF 18 | Temporal-stability flow for old/VHS sources: pre-clean, anchor blend, deflicker, grain, audio denoise to 48 kHz |
+| **Home video** | Real-ESRGAN (upscale first) | RIFE 4.25 → 60 fps | auto with repairs | H.265 10-bit anime profile, CRF 19 | Home / family footage, audio denoise to 48 kHz |
 | **Optimized end-to-end** | SeedVR2 x2 (single pass) | RIFE 4.25 → 60 fps, after the upscale | auto (no AI repairs) | H.265 10-bit anime profile, CRF 17 | Temporal-stability flow: pre-clean hqdn3d, Lanczos anchor blend 0.20, deflicker, film grain 1.5% (see below) |
 | **Fast Preview** | ShuffleCUGAN x2 | off | detect-only (report, no repairs) | NVENC H.265 10-bit, CRF 23 | Quick test run before committing to a long job |
 

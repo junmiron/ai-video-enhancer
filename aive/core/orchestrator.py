@@ -43,6 +43,9 @@ class PipelineConfig:
     output_codec: str = "x265-10bit-anime"
     crf: int = 19
     container: str = "mp4"
+    audio_output_format: str = "m4a"  # m4a | flac | wav | mp3 | opus (audio-only jobs)
+    image_output_format: str = "png"  # png | jpeg | webp (image jobs)
+    image_quality: int = 95  # JPEG / WebP quality (1..100)
     audio_passthrough: bool = True
     # SDR -> HDR10 conversion at final encode (algorithmic; see aive.stages.encode)
     hdr_enabled: bool = False
@@ -158,6 +161,9 @@ class PipelineConfig:
             output_codec=s.output_codec,
             crf=s.crf,
             container=s.container,
+            audio_output_format=str(getattr(s, "audio_output_format", "m4a") or "m4a"),
+            image_output_format=str(getattr(s, "image_output_format", "png") or "png"),
+            image_quality=int(getattr(s, "image_quality", 95) or 95),
             audio_passthrough=s.audio_passthrough,
             hdr_enabled=bool(getattr(s, "hdr_enabled", False)),
             hdr_peak_nits=int(getattr(s, "hdr_peak_nits", 1000)),
@@ -386,6 +392,7 @@ class PipelineConfig:
     # generated after enhance, so toggling it must not invalidate GPU checkpoints.
     _NON_CONTENT_FIELDS = frozenset({
         "output_codec", "crf", "container", "audio_passthrough", "keep_workspace",
+        "audio_output_format", "image_output_format", "image_quality",
         "hdr_enabled", "hdr_peak_nits",
         "audio_enhance_enabled", "audio_enhance_mode", "audio_denoise", "audio_source",
         "audio_sr_model", "audio_sr_steps", "audio_separator",
@@ -657,7 +664,24 @@ def run_pipeline(
     emit: Callable[[object], None] | None = None,
     control: ControlToken | None = None,
 ) -> dict:
-    """Run the full pipeline for one job. Returns a result summary dict."""
+    """Run the full pipeline for one job. Returns a result summary dict.
+
+    Dispatches on the input file kind: audio-only files (mp3/wav/flac/...) run the
+    audio pipeline, images (png/jpg/webp/...) the single-image pipeline, everything
+    else the video pipeline.
+    """
+    from ..stages.ingest import media_kind
+
+    kind = media_kind(input_path)
+    if kind == "audio":
+        from .audio_pipeline import run_audio_pipeline
+
+        return run_audio_pipeline(job_id, input_path, output_path, cfg, emit=emit, control=control)
+    if kind == "image":
+        from .image_pipeline import run_image_pipeline
+
+        return run_image_pipeline(job_id, input_path, output_path, cfg, emit=emit, control=control)
+
     input_path, output_path = str(input_path), str(output_path)
     t_start = time.time()
 

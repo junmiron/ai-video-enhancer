@@ -28,6 +28,10 @@ class Settings:
     output_codec: str = "x265-10bit-anime"  # x265-10bit-anime | nvenc-hevc-10bit | h264
     crf: int = 19
     container: str = "mp4"  # mp4 | mkv
+    # Audio-only jobs (Audio tab): output format + image jobs (Image tab): format / quality
+    audio_output_format: str = "m4a"  # m4a | flac | wav | mp3 | opus
+    image_output_format: str = "png"  # png | jpeg | webp
+    image_quality: int = 95  # JPEG / WebP quality (1..100)
     audio_passthrough: bool = True
 
     # SDR -> HDR10 (algorithmic inverse tone mapping, the FFmpeg Forge method:

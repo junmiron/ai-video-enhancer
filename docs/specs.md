@@ -225,6 +225,44 @@ and toggles stay unchanged:
   available alone (`preclean_enabled`, `deflicker_enabled`, `grain_enabled`,
   `sr_lanczos_blend`, `face_temporal_flow`) with the flow off.
 
+### 3.4 Media types, audio-only and image pipelines
+
+`aive.stages.ingest.media_kind(path)` classifies by extension (`VIDEO_EXTS`,
+`AUDIO_EXTS`, `IMAGE_EXTS`). `run_pipeline()` dispatches: audio files →
+`aive.core.audio_pipeline.run_audio_pipeline`, images → `aive.core.image_pipeline.
+run_image_pipeline`, everything else → the video pipeline (unchanged).
+
+- **Audio-only** (`audio_pipeline.py`): `probe_audio_info()` (codec, sample rate,
+  channels, bitrate, duration); optional `enhance_audio(..., container="mkv")`
+  (existing FFmpeg / AudioSR / Demucs-DeFormer chain, FLAC 48 kHz intermediate);
+  `encode_audio(src, out, fmt)` → m4a (AAC 256k) | flac | wav (pcm_s24le) | mp3
+  (320k) | opus (192k). Events: `audio` stage → `encode` stage. Settings
+  `audio_output_format`.
+- **Image** (`image_pipeline.py`): `decode_image()` (PIL, EXIF transpose, RGB);
+  the existing stage chain on a 1-frame stream with temporal stages disabled
+  (`fi_enabled=False`, `depth_enabled=False`, `stereo_enabled=False`,
+  `audio_enhance_enabled=False`, `scene_split=False`, `hdr_enabled=False`) —
+  widescreen → upscale (frame models, per-frame engines, SDXL HiRes Fix) → face →
+  QA; each stage's output dims folded via `output_dims()`; `encode_image()` →
+  PNG / JPEG (q, 4:4:4) / WebP. Settings `image_output_format`, `image_quality`.
+- **Suggestion engine** (`aive.core.suggest`, pure Python): `analyze_media()` →
+  facts (probe + first audio stream + noise score = 1.4826·MAD of the high-pass
+  residual / 255 over up to 5 sampled frames); `suggest_for(facts, current,
+  vram_gb)` → `Suggestion(key, title, detail, fields, checked, optional)` rows:
+  upscale (scale from height, model from the current model or the ladder
+  SeedVR2 → Real-ESRGAN → CUGAN filtered by `min_vram_gb`), interpolation (< 30 fps),
+  temporal stability (noise ≥ 0.022), audio (AudioSR speech/basic when sample rate
+  < 32 kHz, else denoise + 48 kHz), optional 3D row (never checked); audio tab:
+  AudioSR vs denoise vs 48 kHz; image tab: upscale, pre-clean (noise), optional SDXL
+  detail pass. `apply_suggestions()` merges the checked rows' fields.
+- **Home workspace** (`aive/ui/pages/home_page.py`): media tabs (Video / Audio /
+  Image — `TEMPLATE_SETS` in `presets.py`), queue filtered per tab, template cards,
+  Analyze & suggest panel, extras toggles (face, face temporal, audio + mode,
+  widescreen, 3D, depth) and per-kind output controls; all controls emit
+  `settings_patch` / `suggestions_applied` and write the same `Settings` fields as
+  the Advanced page (`on_home_settings_patch`). `_start_next()` picks the output
+  extension by kind: `container` | `audio_output_format` | `image_output_format`.
+
 ---
 
 ## Spec 4: 2D-to-3D Conversion with Depth Anything V3 Local

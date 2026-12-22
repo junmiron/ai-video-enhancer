@@ -1,4 +1,11 @@
-"""Home page (design.md §7.1): drop zone + queue table + first-run card."""
+"""Home workspace: media tabs (Video / Audio / Image), drop zone, queue table,
+template cards, Analyze & suggest, extras toggles and the first-run card.
+
+Home is the one place to set up a job: pick a file, pick a template (preset), let
+Analyze & suggest propose technical improvements, toggle the extras, hit Enhance.
+All controls write the same :class:`aive.config.Settings` fields as the Advanced
+(Settings) page — one source of truth.
+"""
 from __future__ import annotations
 
 import os
@@ -8,22 +15,38 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFrame,
-    QHeaderView,
+    QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
-    QPushButton,
     QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QTabBar,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
+from ...stages.ingest import AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS, media_kind
+from ..presets import PRESETS, template_keys
 from ..theme import ACCENT, DIM, ERR, OK, WARN
 
-VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".ts", ".m2ts", ".wmv", ".flv"}
+_KINDS = ("video", "audio", "image")
+_KIND_LABELS = {"video": "Video", "audio": "Audio", "image": "Image / photo"}
+_DROP_HINTS = {
+    "video": ("Drop video here", "MP4 · MKV · MOV · AVI · WebM — or click Browse"),
+    "audio": ("Drop audio here", "MP3 · WAV · FLAC · M4A · OGG · OPUS — or click Browse"),
+    "image": ("Drop image here", "PNG · JPG · WebP · BMP · TIFF — or click Browse"),
+}
+_ALL_EXTS = sorted(VIDEO_EXTS | AUDIO_EXTS | IMAGE_EXTS)
 
 _STATUS_COLORS = {
     "pending": DIM,
@@ -34,13 +57,24 @@ _STATUS_COLORS = {
     "cancelled": DIM,
 }
 
+#: Audio enhancement modes offered on the Home audio extras row.
+_AUDIO_MODES = (
+    ("Denoise + 48 kHz", "denoise_upsample48k"),
+    ("Denoise only", "denoise"),
+    ("Upsample 48 kHz", "upsample48k"),
+    ("Loudness (loudnorm)", "loudnorm"),
+    ("AudioSR (stems)", "separate_sr_remix"),
+)
+_AUDIO_OUT_FORMATS = ("m4a", "flac", "wav", "mp3", "opus")
+_IMAGE_OUT_FORMATS = ("png", "jpeg", "webp")
+
 
 def is_video(path: str | os.PathLike) -> bool:
-    return Path(path).suffix.lower() in VIDEO_EXTS
+    return media_kind(path) == "video"
 
 
 class DropZone(QFrame):
-    """Dashed drop target; emits dropped file paths (video files only)."""
+    """Dashed drop target; emits dropped file paths (video, audio or image files)."""
 
     files_dropped = Signal(list)
 
@@ -48,16 +82,16 @@ class DropZone(QFrame):
         super().__init__(parent)
         self.setObjectName("dropZone")
         self.setAcceptDrops(True)
-        self.setMinimumHeight(150)
+        self.setMinimumHeight(96)
 
         lay = QVBoxLayout(self)
-        title = QLabel("Drop video here")
-        title.setObjectName("dzTitle")
-        title.setProperty("role", "big")
-        title.setAlignment(Qt.AlignCenter)
-        sub = QLabel("MP4 · MKV · MOV — or click Browse")
-        sub.setProperty("role", "dim")
-        sub.setAlignment(Qt.AlignCenter)
+        self.title = QLabel("Drop video here")
+        self.title.setObjectName("dzTitle")
+        self.title.setProperty("role", "big")
+        self.title.setAlignment(Qt.AlignCenter)
+        self.sub = QLabel("MP4 · MKV · MOV — or click Browse")
+        self.sub.setProperty("role", "dim")
+        self.sub.setAlignment(Qt.AlignCenter)
 
         browse = QPushButton("Browse…")
         browse.clicked.connect(self._browse)
@@ -67,14 +101,21 @@ class DropZone(QFrame):
         row.addStretch(1)
 
         lay.addStretch(1)
-        lay.addWidget(title)
-        lay.addWidget(sub)
+        lay.addWidget(self.title)
+        lay.addWidget(self.sub)
         lay.addLayout(row)
-        lay.addStretch(2)
+        lay.addStretch(1)
+        self.set_kind("video")
+
+    def set_kind(self, kind: str) -> None:
+        title, sub = _DROP_HINTS.get(kind, _DROP_HINTS["video"])
+        self.title.setText(title)
+        self.sub.setText(sub)
 
     def _browse(self) -> None:
+        patterns = " ".join(f"*{e}" for e in _ALL_EXTS)
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "Select videos", "", "Videos (*.mp4 *.mkv *.mov *.avi *.webm *.ts *.m2ts)"
+            self, "Select media files", "", f"Media ({patterns});;All files (*)"
         )
         if paths:
             self.files_dropped.emit(paths)
@@ -100,14 +141,14 @@ class DropZone(QFrame):
         self.setProperty("active", "false")
         self.style().unpolish(self)
         self.style().polish(self)
-        paths = [p for p in self._urls(ev) if is_video(p)]
+        paths = [p for p in self._urls(ev) if media_kind(p)]
         if paths:
             ev.acceptProposedAction()
             self.files_dropped.emit(paths)
 
 
 class HomePage(QWidget):
-    """Queue management + first-run model download card."""
+    """Home workspace: media tabs, queue, templates, suggestions, extras."""
 
     files_requested = Signal(list)          # browse/drop -> main window adds to queue
     enhance_all_clicked = Signal()
@@ -115,30 +156,154 @@ class HomePage(QWidget):
     clear_finished_clicked = Signal()
     get_started_clicked = Signal()          # first-run: download default models
     make_sample_clicked = Signal()
+    template_selected = Signal(str)         # template card clicked (preset key)
+    analyze_requested = Signal(str)         # analyze this path
+    suggestions_applied = Signal(dict)      # field updates from checked suggestions
+    settings_patch = Signal(dict)           # extras / output-format controls changed
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
+        self._loading = False
+        self._rows: list[dict] = []
+        self._visible: list[dict] = []
+        self._kind = "video"
+        self._suggestions: list = []
+        self._template_buttons: dict[str, QPushButton] = {}
+
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 14, 18, 10)
-        lay.setSpacing(12)
+        lay.setSpacing(10)
 
+        # Header: title + GPU badge.
+        head = QHBoxLayout()
+        title = QLabel("Home")
+        title.setProperty("role", "big")
+        head.addWidget(title)
+        self.hw_label = QLabel("")
+        self.hw_label.setProperty("role", "dim")
+        head.addStretch(1)
+        head.addWidget(self.hw_label)
+        lay.addLayout(head)
+
+        # Media tabs.
+        self.tabs = QTabBar()
+        for k in _KINDS:
+            self.tabs.addTab(_KIND_LABELS[k])
+        self.tabs.setDrawBase(False)
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        lay.addWidget(self.tabs)
+
+        # Drop zone + queue.
         self.drop_zone = DropZone()
         self.drop_zone.files_dropped.connect(self.files_requested.emit)
         lay.addWidget(self.drop_zone)
 
-        # Queue table.
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["File", "Source info", "Status"])
         self.table.horizontalHeader().setStretchLastSection(False)
-        self.table.horizontalHeader().setSectionResizeMode(
-            0, QHeaderView.Stretch
-        )
-        self._rows: list[dict] = []
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
-        lay.addWidget(self.table, stretch=1)
+        self.table.setMaximumHeight(150)
+        lay.addWidget(self.table)
+
+        # Template cards (rebuilt per media tab).
+        tpl_head = QLabel("Template — click to apply")
+        tpl_head.setProperty("role", "dim")
+        lay.addWidget(tpl_head)
+        self.templates_wrap = QWidget()
+        self.templates_grid = QGridLayout(self.templates_wrap)
+        self.templates_grid.setContentsMargins(0, 0, 0, 0)
+        self.templates_grid.setHorizontalSpacing(8)
+        self.templates_grid.setVerticalSpacing(8)
+        self._template_group = QButtonGroup(self)
+        self._template_group.setExclusive(True)
+        lay.addWidget(self.templates_wrap)
+
+        # Analyze & suggest.
+        an_row = QHBoxLayout()
+        self.analyze_btn = QPushButton("Analyze & suggest")
+        self.analyze_btn.setToolTip(
+            "Read the file's technical facts (resolution, fps, bitrate, audio, sampled-frame noise) "
+            "and your GPU, then propose improvements you can tick/untick."
+        )
+        self.analyze_btn.clicked.connect(self._on_analyze_clicked)
+        self.analyze_status = QLabel("")
+        self.analyze_status.setProperty("role", "dim")
+        self.apply_btn = QPushButton("Apply suggestions")
+        self.apply_btn.setEnabled(False)
+        self.apply_btn.clicked.connect(self._on_apply_suggestions)
+        an_row.addWidget(self.analyze_btn)
+        an_row.addWidget(self.analyze_status, 1)
+        an_row.addWidget(self.apply_btn)
+        lay.addLayout(an_row)
+
+        self.suggestions_box = QFrame()
+        self._sug_lay = QVBoxLayout(self.suggestions_box)
+        self._sug_lay.setContentsMargins(10, 8, 10, 8)
+        self._sug_lay.setSpacing(4)
+        self.suggestions_box.hide()
+        sug_scroll = QScrollArea()
+        sug_scroll.setWidgetResizable(True)
+        sug_scroll.setFrameShape(QFrame.NoFrame)
+        sug_scroll.setWidget(self.suggestions_box)
+        sug_scroll.setMaximumHeight(190)
+        self.sug_scroll = sug_scroll
+        lay.addWidget(sug_scroll)
+        self.sug_scroll.hide()
+
+        # Extras (same fields as the Advanced page).
+        self.extras_box = QWidget()
+        ex = QHBoxLayout(self.extras_box)
+        ex.setContentsMargins(0, 0, 0, 0)
+        ex.setSpacing(12)
+        self.face_cb = QCheckBox("Face restoration")
+        self.face_temporal_cb = QCheckBox("temporal-stable")
+        self.face_temporal_cb.setToolTip("Track faces across frames: pre-clean, anchor blend, temporal smooth.")
+        self.audio_cb = QCheckBox("Audio improvements")
+        self.audio_mode_combo = QComboBox()
+        for label, mode in _AUDIO_MODES:
+            self.audio_mode_combo.addItem(label, mode)
+        self.widescreen_cb = QCheckBox("Widescreen")
+        self.stereo_cb = QCheckBox("3D stereoscopy")
+        self.depth_cb = QCheckBox("Depth map")
+        for w in (self.face_cb, self.face_temporal_cb, self.audio_cb, self.widescreen_cb, self.stereo_cb, self.depth_cb):
+            ex.addWidget(w)
+        ex.addWidget(self.audio_mode_combo)
+        ex.addStretch(1)
+        lay.addWidget(self.extras_box)
+
+        # Audio-only / image-only output controls.
+        self.audio_opts = QWidget()
+        ao = QHBoxLayout(self.audio_opts)
+        ao.setContentsMargins(0, 0, 0, 0)
+        ao.addWidget(QLabel("Audio output:"))
+        self.audio_fmt_combo = QComboBox()
+        for f in _AUDIO_OUT_FORMATS:
+            self.audio_fmt_combo.addItem(f, f)
+        ao.addWidget(self.audio_fmt_combo)
+        ao.addStretch(1)
+        lay.addWidget(self.audio_opts)
+
+        self.image_opts = QWidget()
+        io = QHBoxLayout(self.image_opts)
+        io.setContentsMargins(0, 0, 0, 0)
+        io.addWidget(QLabel("Image output:"))
+        self.image_fmt_combo = QComboBox()
+        for f in _IMAGE_OUT_FORMATS:
+            self.image_fmt_combo.addItem(f, f)
+        io.addWidget(self.image_fmt_combo)
+        io.addWidget(QLabel("Quality:"))
+        self.image_quality_spin = QDoubleSpinBox()
+        self.image_quality_spin.setRange(1, 100)
+        self.image_quality_spin.setDecimals(0)
+        self.image_quality_spin.setSingleStep(1)
+        self.image_quality_spin.setValue(95)
+        io.addWidget(self.image_quality_spin)
+        io.addStretch(1)
+        lay.addWidget(self.image_opts)
 
         # Action row.
         btns = QHBoxLayout()
@@ -161,7 +326,7 @@ class HomePage(QWidget):
         fr_title = QLabel("Welcome — get your models ready")
         fr_title.setProperty("role", "big")
         fr_text = QLabel(
-            "The default models for the current preset will be downloaded once (cached afterwards). "
+            "The default models for the current template will be downloaded once (cached afterwards). "
             "TensorRT engines build automatically at first use of each model."
         )
         fr_text.setWordWrap(True)
@@ -184,11 +349,212 @@ class HomePage(QWidget):
         self.first_run.hide()
         lay.addWidget(self.first_run)
 
-    # -- state -----------------------------------------------------------------
+        # Wiring for the controls (never while loading settings).
+        for cb in (self.face_cb, self.face_temporal_cb, self.audio_cb, self.widescreen_cb,
+                   self.stereo_cb, self.depth_cb):
+            cb.toggled.connect(self._on_extra_toggled)
+        self.audio_mode_combo.currentIndexChanged.connect(self._on_extra_toggled)
+        self.audio_fmt_combo.currentIndexChanged.connect(self._on_extra_toggled)
+        self.image_fmt_combo.currentIndexChanged.connect(self._on_extra_toggled)
+        self.image_quality_spin.valueChanged.connect(self._on_extra_toggled)
+
+        self._on_tab_changed(0)
+
+    # -- media tabs --------------------------------------------------------------
+
+    def current_kind(self) -> str:
+        return self._kind
+
+    def show_tab(self, kind: str) -> None:
+        if kind in _KINDS:
+            idx = _KINDS.index(kind)
+            if self.tabs.currentIndex() != idx:
+                self.tabs.setCurrentIndex(idx)
+
+    def _on_tab_changed(self, index: int) -> None:
+        kind = _KINDS[index] if 0 <= index < len(_KINDS) else "video"
+        self._kind = kind
+        self.drop_zone.set_kind(kind)
+        self._rebuild_templates()
+        self.extras_box.setVisible(kind == "video")
+        self.audio_opts.setVisible(kind == "audio")
+        self.image_opts.setVisible(kind == "image")
+        self._clear_suggestions()
+        self._apply_filter()
+
+    def _rebuild_templates(self) -> None:
+        for b in list(self._template_buttons.values()):
+            self._template_group.removeButton(b)
+            b.setParent(None)
+            b.deleteLater()
+        self._template_buttons.clear()
+        while self.templates_grid.count():
+            it = self.templates_grid.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.deleteLater()
+        keys = template_keys(self._kind)
+        cols = 3 if len(keys) > 3 else len(keys)
+        for i, key in enumerate(keys):
+            p = PRESETS[key]
+            btn = QPushButton(f"{p['label']}\n{p['description']}")
+            btn.setCheckable(True)
+            btn.setToolTip(p["description"])
+            btn.setMinimumHeight(54)
+            btn.setStyleSheet("text-align: left; padding: 6px 10px;")
+            btn.clicked.connect(lambda _checked=False, k=key: self.template_selected.emit(k))
+            self._template_group.addButton(btn)
+            self.templates_grid.addWidget(btn, i // cols, i % cols)
+            self._template_buttons[key] = btn
+
+    def set_active_template(self, key: str) -> None:
+        btn = self._template_buttons.get(key)
+        if btn is not None:
+            btn.setChecked(True)
+
+    # -- settings sync -----------------------------------------------------------
+
+    def load(self, settings) -> None:
+        """Reflect the shared Settings object in the Home controls (no signals emitted)."""
+        self._loading = True
+        try:
+            self.face_cb.setChecked(bool(getattr(settings, "face_enabled", False)))
+            self.face_temporal_cb.setChecked(bool(getattr(settings, "face_temporal_flow", False)))
+            self.audio_cb.setChecked(bool(getattr(settings, "audio_enhance_enabled", False)))
+            mode = str(getattr(settings, "audio_enhance_mode", "denoise_upsample48k") or "")
+            idx = self.audio_mode_combo.findData(mode)
+            if idx >= 0:
+                self.audio_mode_combo.setCurrentIndex(idx)
+            self.widescreen_cb.setChecked(bool(getattr(settings, "widescreen_enabled", False)))
+            self.stereo_cb.setChecked(bool(getattr(settings, "stereo_enabled", False)))
+            self.depth_cb.setChecked(bool(getattr(settings, "depth_enabled", False)))
+            af = str(getattr(settings, "audio_output_format", "m4a") or "m4a")
+            i = self.audio_fmt_combo.findData(af)
+            if i >= 0:
+                self.audio_fmt_combo.setCurrentIndex(i)
+            imf = str(getattr(settings, "image_output_format", "png") or "png")
+            i = self.image_fmt_combo.findData(imf)
+            if i >= 0:
+                self.image_fmt_combo.setCurrentIndex(i)
+            self.image_quality_spin.setValue(float(getattr(settings, "image_quality", 95) or 95))
+        finally:
+            self._loading = False
+        self._sync_face_controls()
+
+    def collect(self) -> dict:
+        """The settings fields the Home controls own."""
+        return {
+            "face_enabled": bool(self.face_cb.isChecked()),
+            "face_temporal_flow": bool(self.face_temporal_cb.isChecked()),
+            "audio_enhance_enabled": bool(self.audio_cb.isChecked()),
+            "audio_enhance_mode": str(self.audio_mode_combo.currentData() or "denoise_upsample48k"),
+            "widescreen_enabled": bool(self.widescreen_cb.isChecked()),
+            "stereo_enabled": bool(self.stereo_cb.isChecked()),
+            "depth_enabled": bool(self.depth_cb.isChecked()),
+            "audio_output_format": str(self.audio_fmt_combo.currentData() or "m4a"),
+            "image_output_format": str(self.image_fmt_combo.currentData() or "png"),
+            "image_quality": int(self.image_quality_spin.value()),
+        }
+
+    def _sync_face_controls(self) -> None:
+        on = self.face_cb.isChecked()
+        self.face_temporal_cb.setEnabled(on)
+        self.audio_mode_combo.setEnabled(self.audio_cb.isChecked())
+
+    def _on_extra_toggled(self, *_args) -> None:
+        self._sync_face_controls()
+        if self._loading:
+            return
+        self.settings_patch.emit(self.collect())
+
+    # -- suggestions -------------------------------------------------------------
+
+    def _on_analyze_clicked(self) -> None:
+        path = self.current_file_path()
+        if not path:
+            self.analyze_status.setText("Add a file to the queue first.")
+            return
+        self.analyze_status.setText(f"Analyzing {Path(path).name}…")
+        self.analyze_requested.emit(path)
+
+    def set_suggestions(self, suggestions: list, facts_text: str = "") -> None:
+        self._clear_suggestions()
+        self._suggestions = list(suggestions)
+        if facts_text:
+            self.analyze_status.setText(facts_text)
+        if not self._suggestions:
+            self.analyze_status.setText(facts_text or "No suggestions — the current settings look fine.")
+            return
+        for s in self._suggestions:
+            cb = QCheckBox(s.title)
+            cb.setChecked(bool(s.checked))
+            cb.toggled.connect(self._on_suggestion_toggled)
+            cb.setToolTip(s.detail)
+            det = QLabel(s.detail)
+            det.setProperty("role", "dim")
+            det.setWordWrap(True)
+            det.setContentsMargins(24, 0, 0, 0)
+            cb.setProperty("sug_key", s.key)
+            self._sug_lay.addWidget(cb)
+            self._sug_lay.addWidget(det)
+        self.suggestions_box.adjustSize()
+        self.sug_scroll.show()
+        self._on_suggestion_toggled()
+
+    def _clear_suggestions(self) -> None:
+        self._suggestions = []
+        while self._sug_lay.count():
+            it = self._sug_lay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.deleteLater()
+        self.sug_scroll.hide()
+        self.apply_btn.setEnabled(False)
+
+    def _suggestion_checks(self) -> list:
+        out = []
+        for i in range(self._sug_lay.count()):
+            w = self._sug_lay.itemAt(i).widget()
+            if isinstance(w, QCheckBox):
+                out.append(w)
+        return out
+
+    def _on_suggestion_toggled(self, *_args) -> None:
+        self.apply_btn.setEnabled(any(cb.isChecked() for cb in self._suggestion_checks()))
+
+    def _on_apply_suggestions(self) -> None:
+        patch: dict = {}
+        checked = {cb.property("sug_key") for cb in self._suggestion_checks() if cb.isChecked()}
+        for s in self._suggestions:
+            if s.key in checked:
+                patch.update(s.fields)
+        if patch:
+            self.suggestions_applied.emit(patch)
+            self.analyze_status.setText("Suggestions applied.")
+            self._clear_suggestions()
+
+    def suggestion_patch(self) -> dict:
+        """Field updates of the checked suggestions (for tests / programmatic apply)."""
+        patch: dict = {}
+        checked = {cb.property("sug_key") for cb in self._suggestion_checks() if cb.isChecked()}
+        for s in self._suggestions:
+            if s.key in checked:
+                patch.update(s.fields)
+        return patch
+
+    # -- queue -------------------------------------------------------------------
+
+    def set_hardware(self, text: str) -> None:
+        self.hw_label.setText(text)
 
     def set_queue(self, rows: list[dict]) -> None:
-        """rows: [{path, status, detail}] in queue order."""
+        """rows: [{path, kind, status, detail, info_text}] in queue order."""
         self._rows = list(rows)
+        self._apply_filter()
+
+    def _apply_filter(self) -> None:
+        rows = [q for q in self._rows if (q.get("kind") or media_kind(q.get("path", ""))) == self._kind]
+        self._visible = rows
         self.table.setRowCount(len(rows))
         for r, q in enumerate(rows):
             name_item = QTableWidgetItem(Path(q["path"]).name)
@@ -206,9 +572,18 @@ class HomePage(QWidget):
         rows = {ix.row() for ix in (model.selectedRows() if model else [])}
         out = []
         for r in sorted(rows):
-            if 0 <= r < len(self._rows):
-                out.append(self._rows[r]["path"])
+            if 0 <= r < len(self._visible):
+                out.append(self._visible[r]["path"])
         return out
+
+    def current_file_path(self) -> str | None:
+        """Selected row, else the first row in the current tab, else None."""
+        sel = self.selected_paths()
+        if sel:
+            return sel[0]
+        if self._visible:
+            return self._visible[0]["path"]
+        return None
 
     def set_first_run(self, visible: bool) -> None:
         self.first_run.setVisible(visible)

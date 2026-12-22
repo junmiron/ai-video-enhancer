@@ -562,6 +562,17 @@ class SettingsPage(QWidget):
         self.container_combo.addItem("MP4", "mp4")
         self.container_combo.addItem("MKV", "mkv")
         orow.addWidget(self.container_combo)
+        orow.addWidget(QLabel("  Image output:"))
+        self.image_fmt_combo = QComboBox()
+        for _f in ("png", "jpeg", "webp"):
+            self.image_fmt_combo.addItem(_f.upper(), _f)
+        self.image_fmt_combo.setToolTip("Output format for Image-tab jobs (single images).")
+        orow.addWidget(self.image_fmt_combo)
+        orow.addWidget(QLabel("Quality:"))
+        self.image_quality_spin = QSpinBox()
+        self.image_quality_spin.setRange(1, 100)
+        self.image_quality_spin.setToolTip("JPEG / WebP quality (1..100).")
+        orow.addWidget(self.image_quality_spin)
         orow.addStretch(1)
         gl.addLayout(orow)
         crow = QHBoxLayout()
@@ -658,6 +669,15 @@ class SettingsPage(QWidget):
         self.audio_sr_model_combo.addItem("speech — voice only", "speech")
         self.audio_sr_model_combo.addItem("none — separate + 48 kHz resample only", "none")
         arow_sr.addWidget(self.audio_sr_model_combo)
+        arow_out = QHBoxLayout()
+        arow_out.addWidget(QLabel("Audio file output:"))
+        self.audio_out_fmt_combo = QComboBox()
+        for _f in ("m4a", "flac", "wav", "mp3", "opus"):
+            self.audio_out_fmt_combo.addItem(_f, _f)
+        self.audio_out_fmt_combo.setToolTip("Output format for Audio-tab jobs (audio-only files).")
+        arow_out.addWidget(self.audio_out_fmt_combo)
+        arow_out.addStretch(1)
+        gl.addLayout(arow_out)
         arow_sr.addWidget(QLabel("Steps:"))
         self.audio_sr_steps_combo = QComboBox()
         for st in (25, 50, 100, 200):
@@ -772,6 +792,7 @@ class SettingsPage(QWidget):
             # dropped when the user never touches another control.
             self.fi_model_combo, self.quality_combo, self.depth_combo,
             self.depth_out_combo, self.container_combo, self.codec_combo,
+            self.image_fmt_combo, self.audio_out_fmt_combo,
             self.order_combo, self.backend_combo,
             self.ws_aspect_combo, self.ws_mode_combo, self.ws_outpaint_res_combo, self.stereo_format_combo,
             self.face_model_combo, self.hdr_peak_combo,
@@ -783,7 +804,8 @@ class SettingsPage(QWidget):
                   self.sdxl_denoise_spin, self.sdxl_steps_spin, self.sdxl_cfg_spin, self.sdxl_overlap_spin,
                   self.sdxl_seed_spin, self.ws_outpaint_seed_spin, self.preclean_strength_spin,
                   self.lanczos_blend_spin, self.deflicker_size_spin, self.grain_strength_spin,
-                  self.face_smooth_spin, self.face_anchor_spin, self.face_preclean_spin):
+                  self.face_smooth_spin, self.face_anchor_spin, self.face_preclean_spin,
+                  self.image_quality_spin):
             w.valueChanged.connect(self._on_change)
         for w in (
             self.sr_cb, self.sr_pass2_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
@@ -1051,6 +1073,9 @@ class SettingsPage(QWidget):
             self.container_combo.setCurrentIndex(0 if s.container == "mp4" else 1)
             self._set_combo_by_data(self.codec_combo, s.output_codec)
             self.crf_spin.setValue(int(s.crf))
+            self._set_combo_by_data(self.image_fmt_combo, getattr(s, "image_output_format", "png"))
+            self.image_quality_spin.setValue(int(getattr(s, "image_quality", 95) or 95))
+            self._set_combo_by_data(self.audio_out_fmt_combo, getattr(s, "audio_output_format", "m4a"))
             self.audio_cb.setChecked(bool(s.audio_passthrough))
             self.hdr_cb.setChecked(bool(getattr(s, "hdr_enabled", False)))
             self._set_combo_by_data(self.hdr_peak_combo, int(getattr(s, "hdr_peak_nits", 1000)))
@@ -1087,6 +1112,9 @@ class SettingsPage(QWidget):
             "output_codec": self.codec_combo.currentData(),
             "crf": int(self.crf_spin.value()),
             "container": self.container_combo.currentData(),
+            "image_output_format": self.image_fmt_combo.currentData(),
+            "image_quality": int(self.image_quality_spin.value()),
+            "audio_output_format": self.audio_out_fmt_combo.currentData(),
             "audio_passthrough": bool(self.audio_cb.isChecked()),
             "hdr_enabled": bool(self.hdr_cb.isChecked()),
             "hdr_peak_nits": int(self.hdr_peak_combo.currentData() or 1000),

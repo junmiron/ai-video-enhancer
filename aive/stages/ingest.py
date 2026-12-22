@@ -338,3 +338,67 @@ def grab_frame(path: str | Path, index: int):
         except OSError:  # pragma: no cover
             pass
         proc.wait()
+
+
+# ------------------------------------------------------------------ media kinds
+
+VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".ts", ".m2ts", ".wmv", ".flv"}
+AUDIO_EXTS = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".aiff", ".aif"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
+
+
+def media_kind(path: str | Path) -> str:
+    """Classify a file by extension: 'video' | 'audio' | 'image' | '' (unknown)."""
+    ext = Path(path).suffix.lower()
+    if ext in VIDEO_EXTS:
+        return "video"
+    if ext in AUDIO_EXTS:
+        return "audio"
+    if ext in IMAGE_EXTS:
+        return "image"
+    return ""
+
+
+@dataclass
+class AudioFileInfo:
+    """Facts about an audio-only file (first audio stream + container duration)."""
+
+    path: str = ""
+    codec: str = ""
+    sample_rate: int = 0
+    channels: int = 0
+    bitrate_kbps: float = 0.0
+    duration_s: float = 0.0
+
+
+def probe_audio_info(path: str | Path) -> AudioFileInfo:
+    """Probe an audio-only file: codec, sample rate, channels, bitrate, duration."""
+    path = str(path)
+    cmd = [
+        find_ffprobe(), "-v", "error", "-print_format", "json",
+        "-show_streams", "-show_format", path,
+    ]
+    out = run_hidden(cmd, capture_output=True, text=True, check=True).stdout
+    data = json.loads(out)
+    streams = [s for s in data.get("streams", []) if s.get("codec_type") == "audio"]
+    if not streams:
+        raise ValueError(f"No audio stream in {path}")
+    s = streams[0]
+    fmt = data.get("format", {})
+    bitrate = float(s.get("bit_rate") or fmt.get("bit_rate") or 0.0) / 1000.0
+    return AudioFileInfo(
+        path=path,
+        codec=str(s.get("codec_name", "")),
+        sample_rate=int(s.get("sample_rate") or 0),
+        channels=int(s.get("channels") or 0),
+        bitrate_kbps=bitrate,
+        duration_s=float(fmt.get("duration") or 0.0),
+    )
+
+
+def probe_image(path: str | Path) -> tuple[int, int]:
+    """(width, height) of an image file (PIL; handles PNG/JPEG/WebP/BMP/TIFF)."""
+    from PIL import Image
+
+    with Image.open(path) as im:
+        return int(im.width), int(im.height)

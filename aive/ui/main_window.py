@@ -31,7 +31,7 @@ from ..config import Settings, load_settings, save_settings
 from ..core.orchestrator import PipelineConfig
 from ..models.downloader import cached_weights_path
 from ..models.registry import get_model
-from ..stages.ingest import MediaInfo, probe
+from ..stages.ingest import MediaInfo, media_kind, probe, probe_audio_info, probe_image
 from .client import WorkerClient
 from .pages.home_page import HomePage
 from .pages.preview_page import PreviewPage
@@ -68,6 +68,24 @@ def _info_text(info: MediaInfo | None) -> str:
     return f"{info.width}×{info.height} · {fps} · {dur}"
 
 
+def _audio_text(path: str) -> str:
+    try:
+        ai = probe_audio_info(path)
+    except Exception:
+        return "audio"
+    ch = {1: "mono", 2: "stereo"}.get(ai.channels, f"{ai.channels} ch")
+    dur = f"{ai.duration_s / 60:.1f} min" if ai.duration_s else "?"
+    return f"{ai.sample_rate} Hz {ch} · {ai.codec} {ai.bitrate_kbps:.0f} kbps · {dur}"
+
+
+def _image_text(path: str) -> str:
+    try:
+        w, h = probe_image(path)
+        return f"{w}×{h} image"
+    except Exception:
+        return "image"
+
+
 class MainWindow(QMainWindow):
     def __init__(self, settings_path: str | None = None, parent: QWidget | None = None):
         super().__init__(parent)
@@ -90,6 +108,7 @@ class MainWindow(QMainWindow):
         self.client = WorkerClient(on_event=self._bridge.event_received.emit)
         self._worker_ready = False
         self._gpu_ok = False  # set from the worker's ready event (M7 fail-fast)
+        self._vram_gb = 0.0  # GPU VRAM total from the ready event (suggestion engine)
         self._model_chooser = None  # ModelChooserDialog while open
 
         # -- layout -------------------------------------------------------------
@@ -106,7 +125,7 @@ class MainWindow(QMainWindow):
         self.nav = QListWidget()
         nav = self.nav
         nav.setObjectName("nav")
-        for name in ("Home", "Settings", "Processing", "Report", "Preview"):
+        for name in ("Home", "Advanced", "Processing", "Report", "Preview"):
             nav.addItem(name)
         nav.setFixedWidth(170)
         self.stack = QStackedWidget()
@@ -133,6 +152,10 @@ class MainWindow(QMainWindow):
         self.home_page.clear_finished_clicked.connect(self._clear_finished)
         self.home_page.get_started_clicked.connect(self.get_started)
         self.home_page.make_sample_clicked.connect(self.make_sample)
+        self.home_page.template_selected.connect(self.on_preset_changed)
+        self.home_page.settings_patch.connect(self.on_home_settings_patch)
+        self.home_page.suggestions_applied.connect(self.on_home_settings_patch)
+        self.home_page.analyze_requested.connect(self.on_analyze_requested)
 
         self.settings_page.preset_changed.connect(self.on_preset_changed)
         self.settings_page.settings_changed.connect(self.on_settings_changed)
@@ -144,6 +167,8 @@ class MainWindow(QMainWindow):
 
         # -- initial state -------------------------------------------------------------
         self.settings_page.load(self.settings)
+        self.home_page.load(self.settings)
+        self.home_page.set_active_template(self.settings_page.current_preset_key())
         self._refresh_model_badges()
         self._update_first_run_card()
 
@@ -151,19 +176,35 @@ class MainWindow(QMainWindow):
 
     def add_files(self, paths: list[str]) -> None:
         added = 0
+        last_kind = None
         for p in paths:
             p = str(p)
             if not Path(p).exists():
                 continue
+            kind = media_kind(p)
+            if not kind:
+                self.statusBar().showMessage(f"Unsupported file type: {Path(p).name}", 8000)
+                continue
+            info, info_text = None, ""
             try:
-                info = probe(p)
+                if kind == "video":
+                    info = probe(p)
+                    info_text = _info_text(info)
+                elif kind == "audio":
+                    info_text = _audio_text(p)
+                else:
+                    info_text = _image_text(p)
                 status, detail = "pending", ""
             except Exception as exc:
-                info, status, detail = None, "failed", f"Cannot read file: {exc}"[:200]
-            self.queue.append({"path": p, "info": info, "status": status, "detail": detail})
+                status, detail = "failed", f"Cannot read file: {exc}"[:200]
+            self.queue.append({"path": p, "kind": kind, "info": info, "info_text": info_text,
+                               "status": status, "detail": detail})
             added += 1
+            last_kind = kind
         if added:
             self.statusBar().showMessage(f"Added {added} file(s) to the queue", 5000)
+        if last_kind:
+            self.home_page.show_tab(last_kind)
         self._refresh_queue_ui()
 
     def start_queue(self) -> None:
@@ -176,16 +217,31 @@ class MainWindow(QMainWindow):
         # M7 fail-fast: without CUDA no AI job can run — mark pending items
         # failed with a clear message instead of letting them die deep in torch.
         if self._worker_ready and not self._gpu_ok:
+            engine_audio = self.settings.audio_enhance_enabled and self.settings.audio_enhance_mode in (
+                "separate_sr_remix", "separate_sr_multichannel",
+            )
             for q in self.queue:
-                if q["status"] == "pending":
-                    q["status"] = "failed"
-                    q["detail"] = "No NVIDIA GPU detected — AI stages cannot run on this machine."
+                if q["status"] != "pending":
+                    continue
+                kind = q.get("kind") or media_kind(q["path"])
+                # FFmpeg-only audio jobs run without a GPU; everything else needs CUDA.
+                if kind == "audio" and not engine_audio:
+                    continue
+                q["status"] = "failed"
+                q["detail"] = "No NVIDIA GPU detected — AI stages cannot run on this machine."
             self._refresh_queue_ui()
-            return
+            if not any(q["status"] == "pending" for q in self.queue):
+                return
         for q in self.queue:
             if q["status"] != "pending":
                 continue
-            out = unique_output_path(q["path"], self.settings.container)
+            kind = q.get("kind") or media_kind(q["path"])
+            ext = self.settings.container
+            if kind == "audio":
+                ext = self.settings.audio_output_format or "m4a"
+            elif kind == "image":
+                ext = self.settings.image_output_format or "png"
+            out = unique_output_path(q["path"], ext)
             cfg = PipelineConfig.from_settings(self.settings)
             job_id = uuid.uuid4().hex[:12]
             q["status"] = "processing"
@@ -232,7 +288,7 @@ class MainWindow(QMainWindow):
         rows = []
         for q in self.queue:
             row = dict(q)
-            row["info_text"] = _info_text(q["info"]) if q["status"] != "failed" else ""
+            row["info_text"] = (q.get("info_text") or _info_text(q.get("info"))) if q["status"] != "failed" else ""
             rows.append(row)
         self.home_page.set_queue(rows)
         pending = next((q for q in self.queue if q["status"] == "pending"), None)
@@ -252,8 +308,10 @@ class MainWindow(QMainWindow):
         merged = apply_preset(dataclasses.asdict(self.settings), key)
         self.settings = Settings(**merged)
         self.settings_page.load(self.settings)
+        self.home_page.load(self.settings)
+        self.home_page.set_active_template(key)
         self._save_settings()
-        self.statusBar().showMessage(f"Preset “{key}” applied", 5000)
+        self.statusBar().showMessage(f"Template “{key}” applied", 5000)
         self._update_first_run_card()
 
     def on_settings_changed(self) -> None:
@@ -262,6 +320,44 @@ class MainWindow(QMainWindow):
             if hasattr(self.settings, k):
                 setattr(self.settings, k, v)
         self._save_settings()
+        self.home_page.load(self.settings)
+
+    def on_home_settings_patch(self, patch: dict) -> None:
+        """Apply field updates from the Home workspace controls (extras, suggestions)."""
+        for k, v in (patch or {}).items():
+            if hasattr(self.settings, k):
+                setattr(self.settings, k, v)
+        self._save_settings()
+        self.settings_page.load(self.settings)
+        self.home_page.load(self.settings)
+
+    def on_analyze_requested(self, path: str) -> None:
+        """Analyze a file (technical facts + GPU) and show the suggestions on Home."""
+        from ..core.suggest import suggest
+
+        try:
+            facts, suggestions = suggest(path, dataclasses.asdict(self.settings), self._vram_gb)
+        except Exception as exc:  # analysis must never crash the UI
+            log.warning("Analysis failed for %s: %s", path, exc)
+            self.home_page.set_suggestions([], f"Analysis failed: {exc}"[:200])
+            return
+        self.home_page.set_suggestions(suggestions, self._facts_text(facts))
+
+    @staticmethod
+    def _facts_text(facts: dict) -> str:
+        kind = facts.get("kind")
+        if kind == "video":
+            noise = facts.get("noise")
+            noise_s = f" · noise σ≈{noise * 100:.1f}%" if noise is not None else ""
+            return f"{facts['width']}×{facts['height']} · {facts['fps']:g} fps · {facts.get('video_codec', '')}{noise_s}"
+        if kind == "audio":
+            a = facts.get("audio") or {}
+            return f"{a.get('sample_rate', 0)} Hz · {a.get('channels', 0)} ch · {a.get('codec', '')} {a.get('bitrate_kbps', 0):.0f} kbps"
+        if kind == "image":
+            noise = facts.get("noise")
+            noise_s = f" · noise σ≈{noise * 100:.1f}%" if noise is not None else ""
+            return f"{facts['width']}×{facts['height']} image{noise_s}"
+        return ""
 
     # ------------------------------------------------------------- first run
 
@@ -355,6 +451,16 @@ class MainWindow(QMainWindow):
             else:
                 self._set_banner("No NVIDIA GPU detected — AI models cannot run on this machine.", "warn")
             self.settings_page.set_cuda_available(self._gpu_ok)
+            try:
+                self._vram_gb = float(g.get("vram_total_gb") or 0.0)
+            except (TypeError, ValueError):
+                self._vram_gb = 0.0
+            if g.get("cuda_ok"):
+                self.home_page.set_hardware(
+                    f"GPU: {g.get('gpu_name', 'NVIDIA GPU')} · {self._vram_gb:g} GB VRAM"
+                )
+            else:
+                self.home_page.set_hardware("GPU: none (CUDA not available)")
             self.client.list_models()
 
         elif t == "log":

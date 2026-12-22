@@ -62,6 +62,12 @@ output on top.
 - **Face restoration** (optional; classic per-frame or temporal-stable workflow — pre-clean, anchor blend, temporal smooth): YuNet detection + FFHQ alignment, then
   **CodeFormer** (default, S-Lab licence ⚠️) or **GFPGAN v1.4** — restoration
   strength slider (1.0 = full model output), official checkpoints loaded strictly.
+- **Home workspace** with Video / Audio / Image tabs: drop a file, pick a template
+  card, or let *Analyze & suggest* read the file (resolution, fps, bitrate, audio,
+  sampled-frame noise) and your GPU VRAM and propose improvements; full settings
+  stay in **Advanced**. Audio-only jobs (mp3 / wav / flac → denoised 48 kHz
+  m4a / flac / wav / mp3) and single-image jobs (PNG / JPEG / WebP via the frame
+  models, SDXL HiRes Fix, face restoration, QA).
 - **Optimized end-to-end flow** (preset + *Temporal stability* group): pre-clean
   `hqdn3d` at decode, temporally aware SeedVR2 x2 single pass, Lanczos anchor blend,
   interpolation after the upscale, FFmpeg deflicker + film grain on the final
