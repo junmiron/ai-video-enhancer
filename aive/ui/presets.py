@@ -126,6 +126,11 @@ PRESETS: dict[str, dict] = {
             "qa_enabled": True,
             "qa_mode": "auto",
             "qa_ai_repairs": False,
+            # Face restoration, when enabled, uses the temporal-stable workflow.
+            "face_temporal_flow": True,
+            "face_temporal_smooth": 0.35,
+            "face_anchor_blend": 0.15,
+            "face_preclean": 1.0,
             "depth_enabled": False,
             "depth_model": "limbo_v2",
             "output_codec": "x265-10bit-anime",

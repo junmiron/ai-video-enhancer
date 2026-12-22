@@ -121,6 +121,11 @@ class Settings:
     face_model: str = "codeformer"
     face_fidelity: float = 0.90  # restoration strength: 1.0 = full model output, lower blends toward the input
     face_detection_threshold: float = 0.50
+    # Temporal-stability workflow for face restoration (off = classic per-frame restore)
+    face_temporal_flow: bool = False  # master switch: temporal pre-clean + anchor blend + temporal smooth
+    face_temporal_smooth: float = 0.35  # 0..0.85: blend of the restored face with the previous frame's (same face)
+    face_anchor_blend: float = 0.15  # 0..0.40: blend of the restored face with the un-restored aligned crop
+    face_preclean: float = 1.0  # 0..2: temporal pre-clean of the aligned face crop before restoration
 
     # Depth map pass (M5) & 2D-to-3D Stereoscopy — independent output generated after enhance
     depth_enabled: bool = False

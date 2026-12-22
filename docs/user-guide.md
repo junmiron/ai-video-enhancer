@@ -90,8 +90,9 @@ the stabilising chain, and every piece is also available on its own:
 Settings → **Temporal stability (optimized end-to-end flow)**:
 
 - **Optimized end-to-end flow** — master switch: forces *Upscale → Interpolate* and
-  enables pre-clean, the 0.20 anchor blend, deflicker and grain. Ticking it mirrors
-  those controls; unticking leaves them as they are, so you can keep tuning pieces.
+  enables pre-clean, the 0.20 anchor blend, deflicker, grain and (when face
+  restoration is on) the temporal-stable face workflow. Ticking it mirrors those
+  controls; unticking leaves them as they are, so you can keep tuning pieces.
 - **Pre-clean temporal denoise (hqdn3d)** + Strength, **Lanczos anchor blend**
   (0–0.40), **Deflicker** + Window (2–30 frames), **Film grain** + Strength %
   (0.5–5.0) — each independently usable with the flow off.
@@ -127,6 +128,7 @@ Converts non-widescreen sources (4:3, 1:1, vertical) to 16:9 or 21:9 without bla
 Runs after the upscale stage, before QA.
 - **Model** — *CodeFormer* (default; S-Lab licence, non-commercial ⚠️) or *GFPGAN v1.4* (Apache-2.0). Faces are detected with YuNet and aligned to the 512-px face crop before restoration, then blended back.
 - **Restoration strength** — 1.0 = full model output, lower values blend back toward the original face (default 0.90).
+- **Temporal-stable face workflow** (checkbox, off by default): per-frame face restoration can flicker because the model "re-invents" pores, hair and expression details on every frame. With the workflow on, each detected face is tracked across frames (bbox IoU) and: (1) **pre-clean** — the aligned crop is blended with the previous frame's crop of the same face (motion-adaptive, default strength 1.0) so the restorer sees a temporally consistent input; (2) restore; (3) **anchor blend** — the restored crop is blended with the un-restored aligned crop (default 0.15) to keep identity/structure; (4) **temporal smooth** — the restored crop is blended with the previous frame's restored crop (default 0.35). All weights drop to ~0 when the face moves or changes a lot, so motion is never smeared. Off = the classic per-frame restore. The *Optimized end-to-end* preset and the optimized flow checkbox also switch this on.
 - The official checkpoints are required and hash-checked; a missing/corrupt file raises a clear error instead of running an uninitialised network.
 
 ### Artifact detection & repair

@@ -206,11 +206,21 @@ and toggles stay unchanged:
   and `noise=alls=<10·grain_strength>:allf=t+u`, appended as `vf_extra` to the final
   `concat_encode` (after the HDR chain when HDR is on). Encode-only: excluded from
   `content_fingerprint`; preclean and the anchor blend are included.
+- **Face restoration**: `PipelineConfig.face_config()` sets `FaceConfig.temporal_flow`
+  when `face_temporal_flow` or `optimized_flow` is on (face enabled). The stage tracks
+  each face by bbox IoU (≥ 0.20) across frames: temporal pre-clean of the aligned crop
+  (motion-adaptive weight from the mean abs crop difference), restore, anchor blend
+  with the un-restored crop (`face_anchor_blend`, ≤ 0.40) and temporal smooth of the
+  restored crop (`face_temporal_smooth`, ≤ 0.85); state resets per segment and when a
+  frame has no faces. Settings `face_temporal_flow`, `face_temporal_smooth`,
+  `face_anchor_blend`, `face_preclean` are PipelineConfig fields (content fingerprint).
 - **Preset** `optimized` (*Optimized end-to-end*): `optimized_flow=True`,
   `stage_order=sr_first`, SeedVR2 x2 single pass (`sr_passes=[]`), RIFE 4.25 → 60 fps,
   QA auto without AI repairs, H.265 10-bit anime CRF 17, preclean 1.0, anchor 0.20,
-  deflicker 10, grain 1.5. Each piece is also available alone (`preclean_enabled`,
-  `deflicker_enabled`, `grain_enabled`, `sr_lanczos_blend`) with the flow off.
+  deflicker 10, grain 1.5, `face_temporal_flow=True` (smooth 0.35, anchor 0.15,
+  preclean 1.0; does not turn face restoration on by itself). Each piece is also
+  available alone (`preclean_enabled`, `deflicker_enabled`, `grain_enabled`,
+  `sr_lanczos_blend`, `face_temporal_flow`) with the flow off.
 
 ---
 

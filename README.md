@@ -59,7 +59,7 @@ output on top.
   checkpoint: fp16 on GPU, 4K peak ~11.3 GiB, automatic 64-px tiled fallback when
   free VRAM is short) — scene-cut protection, de-duplication of held frames, any
   multiplier (target-FPS or fixed ×).
-- **Face restoration** (optional): YuNet detection + FFHQ alignment, then
+- **Face restoration** (optional; classic per-frame or temporal-stable workflow — pre-clean, anchor blend, temporal smooth): YuNet detection + FFHQ alignment, then
   **CodeFormer** (default, S-Lab licence ⚠️) or **GFPGAN v1.4** — restoration
   strength slider (1.0 = full model output), official checkpoints loaded strictly.
 - **Optimized end-to-end flow** (preset + *Temporal stability* group): pre-clean

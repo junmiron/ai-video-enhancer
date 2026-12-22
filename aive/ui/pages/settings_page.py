@@ -448,6 +448,39 @@ class SettingsPage(QWidget):
         )
         face_r2.addWidget(self.face_fidelity_spin)
         gl.addLayout(face_r2)
+
+        face_r3 = QHBoxLayout()
+        self.face_temporal_cb = QCheckBox("Temporal-stable face workflow")
+        self.face_temporal_cb.setToolTip(
+            "Track each face across frames: temporal pre-clean of the aligned crop, restore, "
+            "anchor blend toward the un-restored crop and temporal smoothing of the result "
+            "(motion-adaptive). Off = classic per-frame restore. Also enabled by the "
+            "optimized end-to-end flow."
+        )
+        face_r3.addWidget(self.face_temporal_cb)
+        face_r3.addWidget(QLabel("Smooth:"))
+        self.face_smooth_spin = QDoubleSpinBox()
+        self.face_smooth_spin.setRange(0.0, 0.85)
+        self.face_smooth_spin.setSingleStep(0.05)
+        self.face_smooth_spin.setDecimals(2)
+        self.face_smooth_spin.setValue(0.35)
+        face_r3.addWidget(self.face_smooth_spin)
+        face_r3.addWidget(QLabel("Anchor:"))
+        self.face_anchor_spin = QDoubleSpinBox()
+        self.face_anchor_spin.setRange(0.0, 0.40)
+        self.face_anchor_spin.setSingleStep(0.05)
+        self.face_anchor_spin.setDecimals(2)
+        self.face_anchor_spin.setValue(0.15)
+        face_r3.addWidget(self.face_anchor_spin)
+        face_r3.addWidget(QLabel("Pre-clean:"))
+        self.face_preclean_spin = QDoubleSpinBox()
+        self.face_preclean_spin.setRange(0.0, 2.0)
+        self.face_preclean_spin.setSingleStep(0.25)
+        self.face_preclean_spin.setDecimals(2)
+        self.face_preclean_spin.setValue(1.0)
+        face_r3.addWidget(self.face_preclean_spin)
+        face_r3.addStretch(1)
+        gl.addLayout(face_r3)
         lay.addWidget(g)
 
         # -- Depth map & 2D-to-3D Stereoscopy -----------------------------------
@@ -727,13 +760,14 @@ class SettingsPage(QWidget):
         for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin,
                   self.sdxl_denoise_spin, self.sdxl_steps_spin, self.sdxl_cfg_spin, self.sdxl_overlap_spin,
                   self.sdxl_seed_spin, self.ws_outpaint_seed_spin, self.preclean_strength_spin,
-                  self.lanczos_blend_spin, self.deflicker_size_spin, self.grain_strength_spin):
+                  self.lanczos_blend_spin, self.deflicker_size_spin, self.grain_strength_spin,
+                  self.face_smooth_spin, self.face_anchor_spin, self.face_preclean_spin):
             w.valueChanged.connect(self._on_change)
         for w in (
             self.sr_cb, self.sr_pass2_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
             self.ws_cb, self.depth_cb, self.stereo_cb, self.audio_cb, self.scene_cb, self.keep_cb,
             self.face_cb, self.hdr_cb, self.audio_enh_cb,
-            self.opt_flow_cb, self.preclean_cb, self.deflicker_cb, self.grain_cb,
+            self.opt_flow_cb, self.preclean_cb, self.deflicker_cb, self.grain_cb, self.face_temporal_cb,
         ):
             w.toggled.connect(self._on_change)
         for rb in (self.mode_auto, self.mode_detect, self.mode_manual):
@@ -974,7 +1008,14 @@ class SettingsPage(QWidget):
             # Unknown/removed model names (e.g. from an older settings file) fall back to the default.
             if not self._set_combo_by_data(self.face_model_combo, getattr(s, "face_model", "codeformer")):
                 self.face_model_combo.setCurrentIndex(0)
-            self.face_fidelity_spin.setValue(float(getattr(s, "face_fidelity", 0.90)))
+            self.face_fidelity_spin.setValue(float(getattr(s, "face_fidelity", 0.90) or 0.90))
+            self.face_temporal_cb.setChecked(bool(getattr(s, "face_temporal_flow", False)))
+            _fs = getattr(s, "face_temporal_smooth", 0.35)
+            self.face_smooth_spin.setValue(0.35 if _fs is None else float(_fs))
+            _fa = getattr(s, "face_anchor_blend", 0.15)
+            self.face_anchor_spin.setValue(0.15 if _fa is None else float(_fa))
+            _fp = getattr(s, "face_preclean", 1.0)
+            self.face_preclean_spin.setValue(1.0 if _fp is None else float(_fp))
 
             self.stereo_cb.setChecked(bool(getattr(s, "stereo_enabled", False)))
             self._set_combo_by_data(self.stereo_format_combo, getattr(s, "stereo_format", "half_sbs"))
@@ -1088,6 +1129,10 @@ class SettingsPage(QWidget):
             "face_enabled": bool(self.face_cb.isChecked()),
             "face_model": self.face_model_combo.currentData(),
             "face_fidelity": float(self.face_fidelity_spin.value()),
+            "face_temporal_flow": bool(self.face_temporal_cb.isChecked()),
+            "face_temporal_smooth": float(self.face_smooth_spin.value()),
+            "face_anchor_blend": float(self.face_anchor_spin.value()),
+            "face_preclean": float(self.face_preclean_spin.value()),
             "stereo_enabled": bool(self.stereo_cb.isChecked()),
             "stereo_format": self.stereo_format_combo.currentData(),
             "stereo_separation": float(self.stereo_sep_spin.value()),
@@ -1151,6 +1196,7 @@ class SettingsPage(QWidget):
             self.preclean_cb.setChecked(True)
             self.deflicker_cb.setChecked(True)
             self.grain_cb.setChecked(True)
+            self.face_temporal_cb.setChecked(True)
             if self.lanczos_blend_spin.value() <= 0.0:
                 self.lanczos_blend_spin.setValue(0.20)
             orders = [self.order_combo.itemData(i) for i in range(self.order_combo.count())]

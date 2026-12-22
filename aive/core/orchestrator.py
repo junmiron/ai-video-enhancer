@@ -127,6 +127,11 @@ class PipelineConfig:
     face_model: str = "codeformer"
     face_fidelity: float = 0.90
     face_detection_threshold: float = 0.50
+    # Temporal-stability workflow for face restoration
+    face_temporal_flow: bool = False
+    face_temporal_smooth: float = 0.35
+    face_anchor_blend: float = 0.15
+    face_preclean: float = 1.0
 
     # Depth map pass (M5) & 2D-to-3D Stereoscopy — independent output, runs after enhance
     depth_enabled: bool = False
@@ -214,6 +219,10 @@ class PipelineConfig:
             face_model=s.face_model,
             face_fidelity=s.face_fidelity,
             face_detection_threshold=s.face_detection_threshold,
+            face_temporal_flow=bool(getattr(s, "face_temporal_flow", False)),
+            face_temporal_smooth=float(0.35 if getattr(s, "face_temporal_smooth", None) is None else s.face_temporal_smooth),
+            face_anchor_blend=float(0.15 if getattr(s, "face_anchor_blend", None) is None else s.face_anchor_blend),
+            face_preclean=float(1.0 if getattr(s, "face_preclean", None) is None else s.face_preclean),
             depth_enabled=s.depth_enabled,
             depth_model=s.depth_model,
             depth_output=s.depth_output,
@@ -325,11 +334,17 @@ class PipelineConfig:
             return None
         from ..stages.face.stage import FaceConfig  # lazy: pulls cv2 and torch deps
 
+        # The optimized end-to-end flow also switches the face stage to the temporal workflow.
+        temporal = bool(self.face_temporal_flow or self.optimized_flow)
         return FaceConfig(
             enabled=True,
             model=self.face_model,
             fidelity=self.face_fidelity,
             detection_threshold=self.face_detection_threshold,
+            temporal_flow=temporal,
+            temporal_smooth=self.face_temporal_smooth,
+            anchor_blend=self.face_anchor_blend,
+            preclean=self.face_preclean,
         )
 
     def depth_config(self):
