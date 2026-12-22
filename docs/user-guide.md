@@ -304,6 +304,11 @@ the only pass when the clip is already high resolution) after a real upscaler su
 as SeedVR2 x4 / RelayVSR x4 — denoise 0.20–0.35 keeps the composition while adding
 crisp micro-detail; higher values start changing content.
 
+**Scale**: pick **1× (detail only)** for a same-resolution detail pass after a real
+upscaler (Pass 1 = e.g. SeedVR2 x4 / RelayVSR x4, Pass 2 = SDXL HiRes Fix at 1×), or
+2× / 3× / 4× to also upscale (the engine does its own Lanczos upscale, then the tiled
+img2img). The 1× entry is only enabled for the SDXL models.
+
 Settings → **SDXL HiRes Fix**: prompt (default "high detail, crisp texture, sharp
 focus, natural lighting, photographic"), negative prompt, denoise (0.30), steps
 (25; effective steps = steps × denoise), CFG (5.0), tile (512 / 768 / 1024 px),

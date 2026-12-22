@@ -109,8 +109,8 @@ class SettingsPage(QWidget):
         self.sr_cb = QCheckBox("Enable AI upscaling")
         self.sr_combo = QComboBox()
         self.scale_combo = QComboBox()
-        for s in (2, 3, 4):
-            self.scale_combo.addItem(f"{s}×", s)
+        for s in (1, 2, 3, 4):
+            self.scale_combo.addItem("1× (detail only)" if s == 1 else f"{s}×", s)
         row1 = QHBoxLayout()
         row1.addWidget(self.sr_cb)
         row1.addStretch(1)
@@ -132,8 +132,8 @@ class SettingsPage(QWidget):
         row3.addWidget(self.sr_pass2_combo, 1)
         row3.addWidget(QLabel("Scale:"))
         self.scale_pass2_combo = QComboBox()
-        for s in (2, 3, 4):
-            self.scale_pass2_combo.addItem(f"{s}×", s)
+        for s in (1, 2, 3, 4):
+            self.scale_pass2_combo.addItem("1× (detail only)" if s == 1 else f"{s}×", s)
         row3.addWidget(self.scale_pass2_combo)
         gl.addLayout(row3)
         lay.addWidget(g)
@@ -749,20 +749,27 @@ class SettingsPage(QWidget):
         model_name = model_combo.currentData()
         spec = SPECS.get(model_name)
         max_scale = getattr(spec, "max_scale", 4) if spec else 4
+        # SDXL HiRes Fix runs at any scale 1..4 (its --u is a Lanczos factor): 1x = detail pass
+        detail_only = model_name in ("sdxl_hires_x2", "sdxl_hires_x4")
 
         cur_scale = scale_combo.currentData()
         for idx in range(scale_combo.count()):
             s_val = int(scale_combo.itemData(idx))
             item = scale_combo.model().item(idx) if hasattr(scale_combo.model(), "item") else None
-            # Disable item in dropdown if s_val > max_scale
-            allowed = s_val <= max_scale
+            # Disable item in dropdown if s_val > max_scale (or 1x unless detail-only is supported)
+            allowed = s_val <= max_scale and (s_val > 1 or detail_only)
             if item is not None:
                 item.setEnabled(allowed)
                 if not allowed:
-                    item.setToolTip(f"{model_name} natively supports up to {max_scale}×")
+                    item.setToolTip(
+                        f"{model_name} natively supports up to {max_scale}×"
+                        if s_val > max_scale else "1× (detail only) is available for the SDXL HiRes Fix models"
+                    )
 
         if cur_scale and int(cur_scale) > max_scale:
             self._set_combo_by_data(scale_combo, max_scale)
+        elif cur_scale and int(cur_scale) == 1 and not detail_only:
+            self._set_combo_by_data(scale_combo, 2)
 
     def _sync_fi(self) -> None:
         is_fps = self.fi_mode_combo.currentData() == "fps"

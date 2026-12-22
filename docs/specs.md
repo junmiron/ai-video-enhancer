@@ -80,8 +80,11 @@ code folder and weights (all gitignored), and the app runs it as a child process
   Settings `sdxl_prompt`, `sdxl_negative`, `sdxl_denoise`, `sdxl_steps`, `sdxl_cfg`,
   `sdxl_tile`, `sdxl_overlap`, `sdxl_seed` flow Settings → PipelineConfig →
   UpscaleConfig → `EngineStreamRunner(extra_args=...)` and are part of the content
-  fingerprint. Intended as the last pass after a real upscaler (SeedVR2 x4 / RelayVSR
-  x4): it adds crisp texture, it does not invent structure. SD 3.5 Medium/Large are
+  fingerprint. The SDXL pass accepts scale 1..4: `--u` is its Lanczos factor and the
+  helper runs at the requested scale (`_run_engine_pass` disables the post resize for
+  `sdxl`), so **1× = detail pass at the same resolution** — the intended use after a
+  real upscaler (SeedVR2 x4 / RelayVSR x4); the scale combos enable 1× only for the SDXL
+  models. It adds crisp texture, it does not invent structure. SD 3.5 Medium/Large are
   gated on Hugging Face (licence acceptance + token) and are not downloaded automatically.
 - **Streaming engines** (RelayVSR, VOSR 2.0, Kandinsky-6-SR): one long-lived child
   process per pass speaks the framed RGB24 protocol of

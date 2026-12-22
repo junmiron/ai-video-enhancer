@@ -578,6 +578,11 @@ class UpscaleStage:
         native = spec.scale
         out_w, out_h = cur_w * target_scale, cur_h * target_scale
         need_resize = target_scale != native
+        if spec.engine == "sdxl":
+            # the SDXL helper's --u is just its Lanczos factor (1..4): it does its own
+            # upscale, so it runs at the requested scale (1 = detail pass at same size)
+            native = target_scale
+            need_resize = False
 
         if spec.kind == "file":
             buf: list[np.ndarray] = []

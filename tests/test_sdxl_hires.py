@@ -128,6 +128,31 @@ def test_sdxl_stage_passes_options_to_helper(tmp_path, monkeypatch):
     assert val("--sdxl-tile") == "768" and val("--sdxl-overlap") == "96" and val("--seed") == "7"
 
 
+def test_sdxl_detail_only_scale_one(tmp_path, monkeypatch):
+    """1x = detail pass at the same resolution (the helper's --u is its Lanczos factor)."""
+    argv_file = _fake_sdxl_env(tmp_path, monkeypatch)
+    w, h = 8, 6
+    cfg = UpscaleConfig(enabled=True, model="sdxl_hires_x2", scale=1,
+                        passes=[SRPassConfig(model="sdxl_hires_x2", scale=1)])
+    stage = UpscaleStage(cfg)
+
+    class Ctx:
+        width, height, control = w, h, None
+
+    out = list(stage.process(iter([np.zeros((h, w, 3), dtype=np.uint8)]), Ctx()))
+    stage.unload()
+    assert len(out) == 1 and out[0].shape == (h, w, 3)  # no upscale
+    argv = json.loads(argv_file.read_text())
+    assert argv[argv.index("--u") + 1] == "1"
+    # 4x on the x2 model: the helper does Lanczos x4 itself (no post resize)
+    stage = UpscaleStage(UpscaleConfig(enabled=True, model="sdxl_hires_x2", scale=4,
+                                       passes=[SRPassConfig(model="sdxl_hires_x2", scale=4)]))
+    out = list(stage.process(iter([np.zeros((h, w, 3), dtype=np.uint8)]), Ctx()))
+    stage.unload()
+    assert out[0].shape == (h * 4, w * 4, 3)
+    assert json.loads(argv_file.read_text())[json.loads(argv_file.read_text()).index("--u") + 1] == "4"
+
+
 def test_sdxl_settings_flow():
     from aive.config import DEFAULTS, Settings
     from aive.core.orchestrator import PipelineConfig
@@ -175,6 +200,12 @@ def test_ui_sdxl_round_trip(qapp):
     page.sdxl_tile_combo.setCurrentIndex(tiles.index(768))
     page.sdxl_overlap_spin.setValue(64)
     page.sdxl_seed_spin.setValue(1234)
+    # the 1x (detail only) scale is offered for the SDXL models, not for other models
+    models = [page.sr_combo.itemData(i) for i in range(page.sr_combo.count())]
+    page.sr_combo.setCurrentIndex(models.index("sdxl_hires_x2"))
+    assert page.scale_combo.model().item(0).isEnabled() is True
+    page.sr_combo.setCurrentIndex(models.index("realesrgan_x4plus"))
+    assert page.scale_combo.model().item(0).isEnabled() is False
     data = page.collect()
     assert data["sdxl_prompt"] == "crisp detail" and data["sdxl_negative"] == "blurry"
     assert data["sdxl_denoise"] == pytest.approx(0.40) and data["sdxl_steps"] == 30
