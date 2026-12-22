@@ -271,8 +271,52 @@ def _resample(tensor, sr_in: int, sr_out: int):
     return torchaudio.functional.resample(tensor, sr_in, sr_out)
 
 
-def super_resolve_stem(model, stem_tensor, sr_in: int, tmpdir: Path, args) -> "object":
-    """AudioSR every channel of one stem to 48 kHz; returns float32 [C, N48] numpy."""
+SR_CHUNK_S = 10.24   # AudioSR is trained on 5.12/10.24 s clips (its own warning for longer input)
+SR_HOP_S = 5.12      # 50 % overlap between consecutive chunks, linear crossfade on assembly
+
+
+def _chunk_starts(total: int, chunk: int, hop: int) -> list[int]:
+    """Start offsets of the AudioSR chunks covering ``total`` samples (last chunk ends at total)."""
+    if total <= chunk:
+        return [0]
+    starts = list(range(0, total - chunk + 1, hop))
+    if starts[-1] + chunk < total:
+        starts.append(total - chunk)
+    return starts
+
+
+def crossfade_chunks(chunks: list[tuple[int, "object"]], total: int, hop: int) -> "object":
+    """Assemble ``(start, samples)`` chunks: linear fade-in/out over the overlap, normalised."""
+    import numpy as np
+
+    out = np.zeros(total, dtype=np.float32)
+    wsum = np.zeros(total, dtype=np.float32)
+    last = len(chunks) - 1
+    for i, (start, chunk) in enumerate(chunks):
+        n = min(len(chunk), total - start)
+        if n <= 0:
+            continue
+        w = np.ones(n, dtype=np.float32)
+        k = min(hop, n)
+        if i > 0:
+            w[:k] = np.linspace(0.0, 1.0, k + 2, dtype=np.float32)[1:-1]
+        if i < last:
+            w[n - k:] = np.linspace(1.0, 0.0, k + 2, dtype=np.float32)[1:-1]
+        out[start:start + n] += np.asarray(chunk[:n], dtype=np.float32) * w
+        wsum[start:start + n] += w
+    nz = wsum > 1e-6
+    out[nz] /= wsum[nz]
+    return out
+
+
+def super_resolve_stem(model, stem_tensor, sr_in: int, tmpdir: Path, args, on_progress=None) -> "object":
+    """AudioSR every channel of one stem to 48 kHz; returns float32 [C, N48] numpy.
+
+    Each mono channel is run in ``SR_CHUNK_S`` windows (``SR_HOP_S`` hop) and crossfaded.
+    AudioSR's DiT attends over the whole latent sequence: one 232 s channel in a single call
+    reserves ~31 GB VRAM + 80 GB RAM, spills to Windows shared memory and runs for over an
+    hour without any progress; 10.24 s chunks peak at ~27 GB and run at 2.5-4x realtime.
+    """
     import numpy as np
     import soundfile as sf
     import audiosr
@@ -285,17 +329,28 @@ def super_resolve_stem(model, stem_tensor, sr_in: int, tmpdir: Path, args) -> "o
         out[:] = t48.numpy()
         return out
     mono = tmpdir / "mono_in.wav"
+    chunk = int(SR_CHUNK_S * SR_OUT)
+    hop = int(SR_HOP_S * SR_OUT)
+    starts = _chunk_starts(expected, chunk, hop)
     for c in range(n_ch):
-        sf.write(str(mono), t48[c].numpy(), SR_OUT, subtype="FLOAT")
-        wf = audiosr.super_resolution(
-            model, str(mono), seed=args.seed, ddim_steps=args.steps, guidance_scale=args.guidance
-        )
-        y = np.asarray(wf, dtype=np.float32).reshape(-1)
-        if y.shape[0] >= expected:
-            y = y[:expected]
-        else:
-            y = np.pad(y, (0, expected - y.shape[0]))
-        out[c] = y
+        data = t48[c].numpy()
+        parts: list[tuple[int, "object"]] = []
+        for i, st in enumerate(starts):
+            seg = data[st:st + chunk]
+            sf.write(str(mono), seg, SR_OUT, subtype="FLOAT")
+            wf = audiosr.super_resolution(
+                model, str(mono), seed=args.seed, ddim_steps=args.steps, guidance_scale=args.guidance
+            )
+            y = np.asarray(wf, dtype=np.float32).reshape(-1)
+            if y.shape[0] >= seg.shape[0]:
+                y = y[:seg.shape[0]]
+            else:
+                y = np.pad(y, (0, seg.shape[0] - y.shape[0]))
+            parts.append((st, y))
+            if on_progress is not None:
+                on_progress((c + (i + 1) / len(starts)) / n_ch,
+                            f"ch {c + 1}/{n_ch} chunk {i + 1}/{len(starts)}")
+        out[c] = crossfade_chunks(parts, expected, hop)
     return out
 
 
@@ -377,13 +432,15 @@ def main() -> int:
     tmpdir = Path(tempfile.mkdtemp(prefix="aive_aud_sr_"))
     out_stems: dict[str, np.ndarray] = {}
     t0 = time.time()
-    total = len(ordered) * max(1, stems[ordered[0]].shape[0])
-    done = 0
-    for name in ordered:
-        progress(0.32 + 0.66 * done / max(1, total), f"AudioSR {name}")
-        y = super_resolve_stem(model, stems[name], sr, tmpdir, a)
+    n_stems = len(ordered)
+    for si, name in enumerate(ordered):
+        progress(0.32 + 0.66 * si / n_stems, f"AudioSR {name}")
+
+        def _prog(frac: float, msg: str, _si: int = si, _name: str = name) -> None:
+            progress(0.32 + 0.66 * (_si + frac) / n_stems, f"AudioSR {_name} {msg}")
+
+        y = super_resolve_stem(model, stems[name], sr, tmpdir, a, on_progress=_prog)
         out_stems[name] = y
-        done += y.shape[0]
         if a.stems_dir:
             Path(a.stems_dir).mkdir(parents=True, exist_ok=True)
             sf.write(str(Path(a.stems_dir) / f"{name}.wav"), y.T, SR_OUT, subtype="FLOAT")

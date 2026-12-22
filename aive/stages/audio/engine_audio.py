@@ -208,7 +208,7 @@ def _run_helper(cmd: list[str], env: dict, cwd: str, wav: Path, label: str, cont
                 pct = int(float(line.split()[1]) * 100)
             except Exception:
                 pct = -1
-            if pct >= last_pct + 5:
+            if pct >= last_pct + 2:
                 last_pct = pct
                 log.info("Audio engine %d%%: %s", pct, " ".join(line.split()[2:]))
         else:

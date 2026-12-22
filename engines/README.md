@@ -95,7 +95,13 @@ the helper scripts always run from the app's own `engines/helpers/`.)
   to its slower PyTorch SDPA neighborhood attention; steady state is still fast
   (about 0.1 s per 64×48 → 256×192 frame on an RTX 5090 once loaded).
 - **AudioSR** is run per channel (it is a mono model): 4 stems × 2 channels = 8
-  DDIM runs per job; each run pads to a multiple of 5.12 s. The helper swaps
+  passes per job. Each channel is split into 10.24 s windows (5.12 s hop, linear
+  crossfade on assembly — `SR_CHUNK_S`/`SR_HOP_S` in the helper): AudioSR's DiT
+  attends over the whole latent sequence, so one 232 s channel in a single call
+  reserves ~31 GB VRAM + 80 GB RAM, spills to Windows shared memory and runs for
+  over an hour with no output; 10.24 s windows stay at ~27 GB peak and run at
+  2.5–4× realtime once warm (≈4.5 s per window, 50 steps), with a
+  `PROGRESS … AudioSR <stem> ch c/2 chunk i/n` line per window. The helper swaps
   `torchaudio.load` for soundfile (torchaudio ≥ 2.9 routes through TorchCodec) and
   clamps AudioSR's low-pass cutoff (scipy rejects `Wn == 1.0` on near-empty stems).
 - **DeFormer** (facebook/DeFormer, `deformer` 1.0.0 from GitHub @ `4799017`) is an

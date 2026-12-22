@@ -494,3 +494,36 @@ def test_run_helper_normal_completion_and_progress(tmp_path):
     with pytest.raises(RuntimeError, match="rc=3"):
         ea._run_helper([_sys.executable, "-c", "import sys; print('boom'); sys.exit(3)"], dict(os.environ),
                        str(tmp_path), tmp_path / "missing.wav", "fail test")
+
+
+def test_audiosr_chunk_starts_cover_the_tail():
+    helper = _load_engine_audio_helper()
+    chunk, hop = int(10.24 * 48000), int(5.12 * 48000)
+    assert helper._chunk_starts(1000, chunk, hop) == [0]          # shorter than one chunk
+    assert helper._chunk_starts(chunk, chunk, hop) == [0]
+    total = int(232.5 * 48000)
+    starts = helper._chunk_starts(total, chunk, hop)
+    assert starts[0] == 0 and starts[-1] + chunk == total          # tail covered exactly
+    assert all(b - a <= hop for a, b in zip(starts, starts[1:]))   # never a gap
+    assert all(b - a == hop for a, b in zip(starts[:-2], starts[1:-1]))
+    assert len(starts) == 45                                       # 232.5 s at 5.12 s hop
+
+
+def test_crossfade_chunks_blends_the_overlap_and_normalises():
+    import numpy as np
+
+    helper = _load_engine_audio_helper()
+    hop, chunk, total = 8, 16, 32
+    c0 = np.ones(chunk, dtype=np.float32)
+    c1 = np.full(chunk, 2.0, dtype=np.float32)
+    c2 = np.full(chunk, 3.0, dtype=np.float32)
+    out = helper.crossfade_chunks([(0, c0), (hop, c1), (2 * hop, c2)], total, hop)
+    assert out.shape == (total,)
+    assert np.allclose(out[:hop], 1.0)                # first chunk alone
+    assert np.allclose(out[3 * hop:], 3.0)            # last chunk alone
+    assert np.all(np.diff(out[hop:2 * hop]) > 0)      # 1 -> 2 crossfade
+    assert np.all(np.diff(out[2 * hop:3 * hop]) > 0)  # 2 -> 3 crossfade
+    assert 1.0 < out[hop] < out[2 * hop - 1] < 2.0
+    # constant chunks stay constant: the weights are normalised (no gain bump in the overlap)
+    flat = helper.crossfade_chunks([(0, c0), (hop, c0)], 2 * hop, hop)
+    assert np.allclose(flat, 1.0)
