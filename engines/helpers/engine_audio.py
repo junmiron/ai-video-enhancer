@@ -22,6 +22,7 @@ Progress lines on stdout: ``PROGRESS <0..1> <phase>``; diagnostics on stderr.
 from __future__ import annotations
 
 import argparse
+import gc
 import os
 import sys
 import tempfile
@@ -351,6 +352,18 @@ def main() -> int:
     ordered = [s for s in want_stems if s in stems] or list(stems)
     if not ordered:
         raise SystemExit(f"no stems selected (available: {list(stems)})")
+
+    # The separator's model is local to separate()/separate_deformer() and the stems are
+    # already CPU tensors, so its VRAM is free once those functions return; drop the
+    # allocator's cached blocks too so AudioSR (peak ~27 GB on a long channel) starts
+    # from a clean pool instead of a fragmented one.
+    gc.collect()
+    if a.device != "cpu":
+        import torch
+
+        torch.cuda.empty_cache()
+        log(f"separator done: VRAM allocated {torch.cuda.memory_allocated() / 2**20:.0f} MiB, "
+            f"reserved {torch.cuda.memory_reserved() / 2**20:.0f} MiB")
 
     model = None
     if a.sr_model != "none":
