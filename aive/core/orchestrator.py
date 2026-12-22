@@ -883,7 +883,8 @@ def run_pipeline(
             )
             try:
                 enhanced = enhance_audio(
-                    acfg.source or input_path, store.dir / "audio_enhanced", acfg, container=cfg.container
+                    acfg.source or input_path, store.dir / "audio_enhanced", acfg, container=cfg.container,
+                    control=control,
                 )
                 if enhanced is not None:
                     audio_src = enhanced

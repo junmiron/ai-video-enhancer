@@ -2,6 +2,7 @@
 install checks — without the real engine."""
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -59,7 +60,7 @@ def test_audio_engine_not_installed_reports_setup_command(tmp_path, monkeypatch)
 def test_enhance_audio_dispatches_engine_modes(tmp_path, monkeypatch):
     seen = {}
 
-    def fake_separate(source, out_base, cfg, container="mp4"):
+    def fake_separate(source, out_base, cfg, container="mp4", **kwargs):
         seen.update(source=str(source), mode=cfg.mode, sr_model=cfg.sr_model, sr_steps=cfg.sr_steps,
                     stems=tuple(cfg.stems), container=container)
         out = Path(out_base).with_suffix(".m4a")
@@ -386,7 +387,7 @@ def test_overtone_audio_only_pipeline_passes_fields(tmp_path, monkeypatch):
 
     seen = {}
 
-    def fake_enhance(source, out_base, cfg, container="mp4"):
+    def fake_enhance(source, out_base, cfg, container="mp4", **kwargs):
         seen.update(mode=cfg.mode, variant=cfg.overtone_variant, steps=cfg.overtone_steps, container=container)
         out = Path(out_base).with_suffix(".wav")
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -403,3 +404,93 @@ def test_overtone_audio_only_pipeline_passes_fields(tmp_path, monkeypatch):
     assert seen == dict(mode="overtone", variant="small", steps=4, container="mkv")
     assert out.exists() and res["output_path"] == str(out)
     assert probe_audio(out)[0]["codec_name"] == "flac"
+
+
+def test_deformer_slotwise_decode_patch_is_equivalent_and_bounded():
+    """DeFormer._decode patch: one slot row at a time, readout once on the assembled batch."""
+    import torch
+
+    helper = _load_engine_audio_helper()
+
+    class FakeReadout:
+        def __init__(self):
+            self.calls = []
+            self.summed = []
+
+        def __call__(self, x, sizes, sizes_in):
+            self.calls.append(tuple(x.shape))
+            return x * 2.0
+
+        def forward_summed(self, x, sizes, sizes_in):
+            self.summed.append(tuple(x.shape))
+            return x
+
+    B, K, C, Fr, T = 2, 12, 4, 2, 3
+    fusion_shapes = []
+
+    def fusion(x, skip):
+        fusion_shapes.append(tuple(x.shape))
+        return x + skip
+
+    def up_identity(x, sizes, sizes_in):
+        return x
+
+    readout = FakeReadout()
+    model = type("M", (), {})()
+    model.fusions = [fusion, fusion]
+    model.upsamplers = [up_identity, readout]
+    skip_inner = torch.full((B, C, Fr, T), 1.0)
+    skip_outer = torch.full((B, C, Fr, T), 10.0)
+    model_levels = [(skip_inner, [1], [1]), (skip_outer, [1], [1])]
+
+    decode = helper.make_slotwise_decode(FakeReadout)
+    x = torch.arange(B * K * C * Fr * T, dtype=torch.float32).reshape(B * K, C, Fr, T)
+    out = decode(model, x, model_levels, K)
+
+    # every fusion sees ONE slot row (batch B), never the whole K-slot batch
+    assert len(fusion_shapes) == 2 * K
+    assert all(s[0] == B for s in fusion_shapes)
+    # the per-slot readout runs once on the assembled [B*K, ...] batch, in (b, k) order
+    assert readout.calls == [(B * K, C, Fr, T)]
+    expected = torch.stack([(x[k::K] + skip_inner + skip_outer) * 2.0 for k in range(K)], dim=1).flatten(0, 1)
+    assert torch.equal(out, expected)
+
+    # single-row path (K=1) and the training probe path keep the upstream behaviour
+    readout.calls.clear()
+    x1 = torch.randn(B, C, Fr, T)
+    out1 = decode(model, x1, model_levels, 1)
+    assert readout.calls == [(B, C, Fr, T)] and torch.allclose(out1, (x1 + skip_inner + skip_outer) * 2.0)
+    readout.summed.clear()
+    out2 = decode(model, x1, model_levels, K, summed_readout=True)
+    assert readout.summed == [(B, C, Fr, T)] and torch.allclose(out2, x1 + skip_inner + skip_outer)
+
+
+def test_run_helper_cancel_kills_the_child(tmp_path):
+    """Cancel must kill the engine child process (it is a separate process)."""
+    import sys as _sys
+    import threading
+    import time
+
+    from aive.core.jobqueue import ControlToken, PipelineCancelled
+
+    tok = ControlToken()
+    threading.Timer(0.6, tok.request_cancel).start()
+    t0 = time.time()
+    with pytest.raises(PipelineCancelled):
+        ea._run_helper([_sys.executable, "-c", "import time; time.sleep(60)"], dict(os.environ),
+                       str(tmp_path), tmp_path / "x.wav", "cancel test", control=tok)
+    assert time.time() - t0 < 15  # killed promptly, not after 60 s
+
+
+def test_run_helper_normal_completion_and_progress(tmp_path):
+    import sys as _sys
+
+    wav = tmp_path / "out.wav"
+    cmd = [_sys.executable, "-c",
+           f"open({str(wav)!r}, 'wb').write(b'x'); print('PROGRESS 0.5 half'); print('PROGRESS 1.0 done')"]
+    ea._run_helper(cmd, dict(os.environ), str(tmp_path), wav, "ok test")
+    assert wav.exists()
+    # non-zero exit -> RuntimeError with the tail
+    with pytest.raises(RuntimeError, match="rc=3"):
+        ea._run_helper([_sys.executable, "-c", "import sys; print('boom'); sys.exit(3)"], dict(os.environ),
+                       str(tmp_path), tmp_path / "missing.wav", "fail test")

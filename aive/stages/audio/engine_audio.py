@@ -25,6 +25,7 @@ import collections
 import logging
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from ..ingest import find_ffmpeg, popen_hidden, probe_audio, run_hidden
@@ -140,41 +141,83 @@ def _encode(wav: Path, out_base: Path, container: str, channels: int) -> Path:
     return out
 
 
-def _run_helper(cmd: list[str], env: dict, cwd: str, wav: Path, label: str) -> None:
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Kill an engine helper and any children (ffmpeg) — Windows-safe, best effort."""
+    try:
+        if sys.platform == "win32":
+            run_hidden(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, text=True)
+        else:
+            proc.kill()
+    except Exception:  # pragma: no cover - best effort
+        pass
+
+
+def _run_helper(cmd: list[str], env: dict, cwd: str, wav: Path, label: str, control=None) -> None:
     """Run an audio engine helper, streaming its PROGRESS lines to the app log.
 
-    Raises RuntimeError when the helper exits non-zero or produced no WAV.
+    With a ``control`` token (ControlToken) a cancel request kills the helper process tree
+    and raises PipelineCancelled — the engine is a separate process, so without this the
+    job would only notice the cancel after the helper finished.  Raises RuntimeError when
+    the helper exits non-zero or produced no WAV.
     """
+    import queue as _queue
+    import threading
+
     log.info("%s: %s", label, " ".join(str(c) for c in cmd))
     proc = popen_hidden(
         cmd, cwd=str(cwd), env=env,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
     )
+    lines: "_queue.Queue[str | None]" = _queue.Queue()
+
+    def _reader() -> None:
+        assert proc.stdout is not None
+        try:
+            for line in iter(proc.stdout.readline, ""):
+                lines.put(line.rstrip())
+        except Exception:  # pragma: no cover - pipe closed during shutdown
+            pass
+        finally:
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
+            lines.put(None)
+
+    threading.Thread(target=_reader, daemon=True).start()
     tail: collections.deque[str] = collections.deque(maxlen=40)
     last_pct = -1
-    assert proc.stdout is not None
-    try:
-        for line in iter(proc.stdout.readline, ""):
-            line = line.rstrip()
-            if not line:
-                continue
-            tail.append(line)
-            if line.startswith("PROGRESS "):
-                try:
-                    pct = int(float(line.split()[1]) * 100)
-                except Exception:
-                    pct = -1
-                if pct >= last_pct + 5:
-                    last_pct = pct
-                    log.info("Audio engine %d%%: %s", pct, " ".join(line.split()[2:]))
-            else:
-                log.debug("[audio] %s", line)
-        rc = proc.wait()
-    finally:
+    cancelled = False
+    while True:
         try:
-            proc.stdout.close()
-        except Exception:
-            pass
+            line = lines.get(timeout=0.2)
+        except _queue.Empty:
+            if control is not None and getattr(control, "cancelled", False):
+                cancelled = True
+                log.warning("Audio engine cancel requested: killing helper pid %s", proc.pid)
+                _kill_tree(proc)
+                break
+            continue
+        if line is None:
+            break
+        if not line:
+            continue
+        tail.append(line)
+        if line.startswith("PROGRESS "):
+            try:
+                pct = int(float(line.split()[1]) * 100)
+            except Exception:
+                pct = -1
+            if pct >= last_pct + 5:
+                last_pct = pct
+                log.info("Audio engine %d%%: %s", pct, " ".join(line.split()[2:]))
+        else:
+            log.debug("[audio] %s", line)
+    rc = proc.wait()
+    if cancelled:
+        from ...core.jobqueue import PipelineCancelled
+
+        raise PipelineCancelled()
     if rc != 0 or not wav.exists():
         raise RuntimeError(f"Audio engine failed (rc={rc}): {' | '.join(list(tail)[-8:])}")
 
@@ -184,6 +227,7 @@ def overtone_restore(
     out_base: str | Path,
     cfg,
     container: str = "mp4",
+    control=None,
 ) -> Path | None:
     """Run Overtone (48 kHz stereo bandwidth extension) on ``source``'s audio.
 
@@ -227,6 +271,7 @@ def overtone_restore(
     _run_helper(
         cmd, env, str(app_dir), wav,
         f"Audio engine (overtone {variant}, {steps} steps): {source}",
+        control=control,
     )
     out = _encode(wav, out_base, container, 2)
     log.info("Overtone wrote %s (stereo 48 kHz)", out)
@@ -238,6 +283,7 @@ def separate_and_enhance(
     out_base: str | Path,
     cfg,
     container: str = "mp4",
+    control=None,
 ) -> Path | None:
     """Run Demucs + AudioSR on ``source``'s audio; returns the encoded file.
 
@@ -246,7 +292,7 @@ def separate_and_enhance(
     ``stems``.  Returns ``None`` when ``source`` has no audio stream.
     """
     if cfg.mode == "overtone":
-        return overtone_restore(source, out_base, cfg, container=container)
+        return overtone_restore(source, out_base, cfg, container=container, control=control)
     streams = probe_audio(source)
     if not streams:
         log.info("Audio engine: %s has no audio stream; skipping.", source)
@@ -294,6 +340,7 @@ def separate_and_enhance(
             getattr(cfg, "sr_model", "basic"), int(getattr(cfg, "sr_steps", 50) or 50),
             ", ".join(stems), source,
         ),
+        control=control,
     )
 
     out = _encode(wav, out_base, container, 8 if multichannel else 2)

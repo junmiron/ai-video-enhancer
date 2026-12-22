@@ -66,7 +66,7 @@ def run_audio_pipeline(
                 overtone_variant=getattr(cfg, "audio_overtone_variant", "base"),
                 overtone_steps=getattr(cfg, "audio_overtone_steps", 2),
             )
-            enhanced = enhance_audio(input_path, work / "audio_enhanced", acfg, container="mkv")
+            enhanced = enhance_audio(input_path, work / "audio_enhanced", acfg, container="mkv", control=control)
             if enhanced is not None:
                 src = enhanced
         _emit(StageFinished(stage="audio", elapsed_s=time.time() - t_audio))

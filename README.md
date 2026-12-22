@@ -62,7 +62,8 @@ output on top.
 - **Face restoration** (optional; classic per-frame or temporal-stable workflow — pre-clean, anchor blend, temporal smooth): YuNet detection + FFHQ alignment, then
   **CodeFormer** (default, S-Lab licence ⚠️) or **GFPGAN v1.4** — restoration
   strength slider (1.0 = full model output), official checkpoints loaded strictly.
-- **Audio**: RNNoise denoise, 48 kHz upsampling, loudness normalisation, **AudioSR** 48 kHz
+- **Audio**: RNNoise denoise, 48 kHz upsampling, loudness normalisation, **Demucs / DeFormer**
+  12-stem separation (slot-wise decoder patch keeps VRAM < 15 GB), **AudioSR** 48 kHz
   super-resolution with Demucs/DeFormer stems, and **Overtone** 48 kHz stereo bandwidth
   extension / codec restoration (mp3/wav/flac → m4a/flac/wav/mp3).
 - **Home workspace** with Video / Audio / Image tabs: drop a file, pick a template

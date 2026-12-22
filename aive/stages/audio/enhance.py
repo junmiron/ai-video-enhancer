@@ -91,6 +91,7 @@ def enhance_audio(
     out_base: str | Path,
     cfg: AudioConfig,
     container: str = "mp4",
+    control=None,
 ) -> Path | None:
     """Run the enhancement chain on ``source``'s audio and write an encoded file.
 
@@ -107,7 +108,7 @@ def enhance_audio(
     if cfg.mode in ENGINE_AUDIO_MODES:
         from .engine_audio import separate_and_enhance
 
-        return separate_and_enhance(source, out_base, cfg, container=container)
+        return separate_and_enhance(source, out_base, cfg, container=container, control=control)
     chain = audio_filter_chain(cfg)
     out_base = Path(out_base)
     out_base.parent.mkdir(parents=True, exist_ok=True)

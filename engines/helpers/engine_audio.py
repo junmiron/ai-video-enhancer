@@ -151,15 +151,99 @@ def group_deformer_stems(stems: dict) -> dict:
     return out
 
 
+def make_slotwise_decode(readout_cls):
+    """Build a memory-bounded ``DeFormer._decode`` (same math as upstream, slot by slot).
+
+    Upstream folds the K=12 slot rows into the batch of the shared decoder and repeats the
+    encoder skips K times; the fusion tensors then reach ~2.6 GB fp32 per layer and the
+    forward reserves 25-30 GB.  On a 32 GB card (Windows WDDM) that spills to shared memory
+    and one 4 s window takes ~80 s instead of ~1 s.  Decoding one slot row at a time and
+    running the per-slot readout once on the assembled batch is bit-identical to upstream
+    (measured max |diff| = 0.0 on deformer_s) and brings the peak to 6.6-14 GB.
+    """
+
+    def _decode(self, x, levels, rows_per_item, summed_readout=False):
+        pairs = list(zip(self.fusions, self.upsamplers, reversed(levels)))
+        k_slots = int(rows_per_item)
+        if k_slots <= 1 or summed_readout:
+            # single-row path (B rows) and the additivity probe: upstream behaviour
+            for fusion, upsample, (skip, sizes, sizes_in) in pairs:
+                x = fusion(x, skip)
+                if summed_readout and isinstance(upsample, readout_cls):
+                    x = upsample.forward_summed(x, sizes, sizes_in)
+                else:
+                    x = upsample(x, sizes, sizes_in)
+            return x
+        import torch
+
+        outs = []
+        last = None
+        for k in range(k_slots):
+            xr = x[k::k_slots]  # one slot row: [B, C, Fr, T] (skip already has B rows)
+            for fusion, upsample, (skip, sizes, sizes_in) in pairs:
+                xr = fusion(xr, skip)
+                if isinstance(upsample, readout_cls):
+                    last = (upsample, sizes, sizes_in)
+                    continue
+                xr = upsample(xr, sizes, sizes_in)
+            outs.append(xr)
+        x = torch.stack(outs, dim=1).flatten(0, 1)  # [B*K, C, Fr, T] in (b, k) order
+        upsample, sizes, sizes_in = last
+        return upsample(x, sizes, sizes_in)
+
+    _decode._aive_slotwise = True
+    return _decode
+
+
+def patch_deformer_decode() -> None:
+    """Install the slot-wise decoder on ``deformer.model.deformer.DeFormer`` (idempotent)."""
+    from deformer.model.blocks import PerSlotReadout
+    from deformer.model.deformer import DeFormer
+
+    if getattr(DeFormer, "_aive_slotwise_decode", False):
+        return
+    DeFormer._decode = make_slotwise_decode(PerSlotReadout)
+    DeFormer._aive_slotwise_decode = True
+    log("deformer: slot-wise decoder patch installed (bounded VRAM, bit-identical)")
+
+
 def separate_deformer(path: str, checkpoint: str, device: str):
     """DeFormer 12-stem separation -> ({all 12 stems: tensor [2, N] @ 48 kHz}, 48000)."""
     import torch
     from deformer import Separator, load_model
 
     t0 = time.time()
+    patch_deformer_decode()
     wav = _read_audio_48k_stereo(path)  # [2, N] float32 @ 48 kHz
     model = load_model(checkpoint, device=device)
-    stems = Separator(model).separate(wav, SR_OUT)  # resamples to 44.1 kHz and back inside
+    sep = Separator(model)
+    # One 4 s window per forward; emit a progress line per 5% of them (the forward is the slow part).
+    try:
+        n_model = int(round(wav.shape[-1] * float(model.cfg.sample_rate) / SR_OUT))
+        total_w = max(1, len(sep._window_starts(n_model)))
+    except Exception:
+        total_w = 1
+    orig_forward = model.forward
+    state = {"n": 0, "pct": -1}
+
+    def _fwd(*a, **kw):
+        out = orig_forward(*a, **kw)
+        state["n"] += 1
+        pct = int(20 * state["n"] / total_w)
+        if pct > state["pct"]:
+            state["pct"] = pct
+            progress(0.02 + 0.28 * min(1.0, state["n"] / total_w),
+                     f"deformer window {state['n']}/{total_w}")
+        return out
+
+    model.forward = _fwd
+    try:
+        stems = sep.separate(wav, SR_OUT)  # resamples to 44.1 kHz and back inside
+    finally:
+        try:
+            del model.forward
+        except Exception:
+            pass
     stems = {k: v.detach().cpu().to(torch.float32).contiguous() for k, v in stems.items()}
     log(f"deformer {os.path.basename(checkpoint)}: {len(stems)} stems in {time.time() - t0:.1f}s")
     return stems, SR_OUT
@@ -283,7 +367,7 @@ def main() -> int:
     total = len(ordered) * max(1, stems[ordered[0]].shape[0])
     done = 0
     for name in ordered:
-        progress(0.05 + 0.9 * done / max(1, total), f"AudioSR {name}")
+        progress(0.32 + 0.66 * done / max(1, total), f"AudioSR {name}")
         y = super_resolve_stem(model, stems[name], sr, tmpdir, a)
         out_stems[name] = y
         done += y.shape[0]

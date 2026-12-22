@@ -102,6 +102,13 @@ the helper scripts always run from the app's own `engines/helpers/`.)
   alternative separator for the same audio modes: 12 instrument stems
   (drums, bass, vocals, piano, ac_guitar, e_guitar, wind, pitched_perc, keys,
   sitar, sfx, strings) in one pass, 4 s windows at 44.1 kHz with overlap-add.
+  The helper patches `DeFormer._decode` (slot-wise decoder, `make_slotwise_decode`):
+  upstream folds all 12 slot rows into the decoder batch (and repeats the encoder
+  skips 12×), the fusion tensors reach ~2.6 GB fp32 and the forward reserves
+  25–30 GB — on a 32 GB card that spills to Windows shared memory and one 4 s
+  window takes ~80 s (a 3-hour job for a 232 s track). Decoding one slot row at a
+  time is bit-identical (max |diff| = 0) and takes 1.0 s (paper/paper_adv), 1.5 s
+  (S) or 2.6 s (M) per window with 6.6–14 GB peak.
   It is installed with `--no-deps` into `venv_audio` because it declares
   `numpy>=1.24` while AudioSR pins `numpy<=1.23.5` (its code only needs torch,
   torchaudio and soundfile). Stems fold into vocals / drums / bass / other for the
