@@ -140,6 +140,25 @@ class SettingsPage(QWidget):
 
         # -- SDXL HiRes Fix (tiled img2img detail pass) ------------------------
         g, gl = _group("SDXL HiRes Fix (tiled img2img detail pass)")
+        sdxl_r0 = QHBoxLayout()
+        self.sdxl_hires_cb = QCheckBox("Enable SDXL HiRes Fix detail pass (runs after the upscale passes, or alone)")
+        self.sdxl_hires_cb.setToolTip(
+            "Adds the SDXL HiRes Fix as an extra pass after Pass 1 / Pass 2 (or as the only pass when AI upscaling "
+            "is off). The pass is also selectable directly as a model in the Pass 1 / Pass 2 combos."
+        )
+        sdxl_r0.addWidget(self.sdxl_hires_cb)
+        sdxl_r0.addWidget(QLabel("Scale:"))
+        self.sdxl_hires_scale_combo = QComboBox()
+        self.sdxl_hires_scale_combo.addItem("1× (detail only)", 1)
+        for s in (2, 3, 4):
+            self.sdxl_hires_scale_combo.addItem(f"{s}×", s)
+        self.sdxl_hires_scale_combo.setToolTip(
+            "1× keeps the resolution (pure detail pass); 2×/3×/4× also upscale (Lanczos, then tiled img2img)"
+        )
+        sdxl_r0.addWidget(self.sdxl_hires_scale_combo)
+        sdxl_r0.addStretch(1)
+        gl.addLayout(sdxl_r0)
+
         sdxl_r1 = QHBoxLayout()
         sdxl_r1.addWidget(QLabel("Prompt:"))
         self.sdxl_prompt_edit = QLineEdit()
@@ -746,6 +765,7 @@ class SettingsPage(QWidget):
         self.fi_model_combo.currentIndexChanged.connect(lambda: self._sync_quality())
         for w in (
             self.sr_combo, self.scale_combo, self.sr_pass2_combo, self.scale_pass2_combo, self.sdxl_tile_combo,
+            self.sdxl_hires_scale_combo,
             self.fps_combo, self.mult_combo,
             # fi_model_combo must fire on_settings_changed too so a model pick
             # (e.g. gmfss / m2m) persists immediately instead of being silently
@@ -770,6 +790,7 @@ class SettingsPage(QWidget):
             self.ws_cb, self.depth_cb, self.stereo_cb, self.audio_cb, self.scene_cb, self.keep_cb,
             self.face_cb, self.hdr_cb, self.audio_enh_cb,
             self.opt_flow_cb, self.preclean_cb, self.deflicker_cb, self.grain_cb, self.face_temporal_cb,
+            self.sdxl_hires_cb,
         ):
             w.toggled.connect(self._on_change)
         for rb in (self.mode_auto, self.mode_detect, self.mode_manual):
@@ -990,6 +1011,8 @@ class SettingsPage(QWidget):
                 self.ws_outpaint_res_combo, getattr(s, "widescreen_outpaint_resolution", "auto") or "auto"
             )
             self.ws_outpaint_seed_spin.setValue(int(getattr(s, "widescreen_outpaint_seed", 42) or 42))
+            self.sdxl_hires_cb.setChecked(bool(getattr(s, "sdxl_hires_enabled", False)))
+            self._set_combo_by_data(self.sdxl_hires_scale_combo, int(getattr(s, "sdxl_hires_scale", 1) or 1))
             self.sdxl_prompt_edit.setText(str(getattr(s, "sdxl_prompt", "") or ""))
             self.sdxl_negative_edit.setText(str(getattr(s, "sdxl_negative", "") or ""))
             self.sdxl_denoise_spin.setValue(float(getattr(s, "sdxl_denoise", 0.30) or 0.30))
@@ -1114,6 +1137,8 @@ class SettingsPage(QWidget):
             "widescreen_outpaint_prompt": self.ws_outpaint_prompt_edit.text().strip(),
             "widescreen_outpaint_resolution": self.ws_outpaint_res_combo.currentData() or "auto",
             "widescreen_outpaint_seed": int(self.ws_outpaint_seed_spin.value()),
+            "sdxl_hires_enabled": bool(self.sdxl_hires_cb.isChecked()),
+            "sdxl_hires_scale": int(self.sdxl_hires_scale_combo.currentData() or 1),
             "sdxl_prompt": self.sdxl_prompt_edit.text().strip(),
             "sdxl_negative": self.sdxl_negative_edit.text().strip(),
             "sdxl_denoise": float(self.sdxl_denoise_spin.value()),

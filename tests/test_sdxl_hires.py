@@ -153,6 +153,58 @@ def test_sdxl_detail_only_scale_one(tmp_path, monkeypatch):
     assert json.loads(argv_file.read_text())[json.loads(argv_file.read_text()).index("--u") + 1] == "4"
 
 
+def test_sdxl_hires_checkbox_appends_pass():
+    """The 'Enable SDXL HiRes Fix' checkbox adds the pass after the upscale passes (or alone)."""
+    from aive.config import DEFAULTS, Settings
+    from aive.core.orchestrator import PipelineConfig
+
+    assert DEFAULTS["sdxl_hires_enabled"] is False and DEFAULTS["sdxl_hires_scale"] == 1
+    # SR + SDXL pass: primary pass kept, SDXL appended last at 1x (detail only)
+    pc = PipelineConfig(sr_enabled=True, sr_model="seedvr_anime", sr_scale=4,
+                        sdxl_hires_enabled=True, sdxl_hires_scale=1)
+    uc = pc.upscale_config()
+    assert [(p.model, p.scale) for p in uc.passes] == [("seedvr_anime", 4), ("sdxl_hires_x2", 1)]
+    # explicit multi-pass staging: SDXL goes after the staged passes; scale 3+ uses the x4 entry
+    pc = PipelineConfig(sr_enabled=True, sr_model="nerve_x2", sr_scale=2,
+                        sr_passes=[{"model": "nerve_x2", "scale": 2}, {"model": "nerve_x2", "scale": 2}],
+                        sdxl_hires_enabled=True, sdxl_hires_scale=3)
+    uc = pc.upscale_config()
+    assert [(p.model, p.scale) for p in uc.passes] == [("nerve_x2", 2), ("nerve_x2", 2), ("sdxl_hires_x4", 3)]
+    # checkbox off -> unchanged legacy passes (empty = single pass from sr_model/sr_scale)
+    assert PipelineConfig(sr_enabled=True, sr_model="nerve_x2", sr_scale=2).upscale_config().passes == []
+    # SR off + SDXL on -> the upscale stage runs with just the SDXL pass
+    pc = PipelineConfig(sr_enabled=False, sdxl_hires_enabled=True, sdxl_hires_scale=2)
+    uc = pc.upscale_config()
+    assert uc is not None and [(p.model, p.scale) for p in uc.passes] == [("sdxl_hires_x2", 2)]
+    # both off -> no upscale stage
+    assert PipelineConfig(sr_enabled=False).upscale_config() is None
+    # settings -> pipeline config flow + fingerprint
+    s = Settings(sr_enabled=False, sdxl_hires_enabled=True, sdxl_hires_scale=1)
+    pc = PipelineConfig.from_settings(s)
+    assert pc.sdxl_hires_enabled is True and pc.sdxl_hires_scale == 1
+    assert PipelineConfig.from_settings(Settings(sdxl_hires_enabled=True)).content_fingerprint() != \
+        PipelineConfig.from_settings(Settings()).content_fingerprint()
+
+
+def test_sdxl_hires_only_pass_through_stage(tmp_path, monkeypatch):
+    """SR off + SDXL checkbox on: the stage runs the SDXL helper alone at the chosen scale."""
+    from aive.core.orchestrator import PipelineConfig
+
+    argv_file = _fake_sdxl_env(tmp_path, monkeypatch)
+    w, h = 8, 6
+    pc = PipelineConfig(sr_enabled=False, sdxl_hires_enabled=True, sdxl_hires_scale=1)
+    stage = UpscaleStage(pc.upscale_config())
+
+    class Ctx:
+        width, height, control = w, h, None
+
+    out = list(stage.process(iter([np.zeros((h, w, 3), dtype=np.uint8)]), Ctx()))
+    stage.unload()
+    assert len(out) == 1 and out[0].shape == (h, w, 3)
+    argv = json.loads(argv_file.read_text())
+    assert argv[argv.index("--engine") + 1] == "sdxl" and argv[argv.index("--u") + 1] == "1"
+
+
 def test_sdxl_settings_flow():
     from aive.config import DEFAULTS, Settings
     from aive.core.orchestrator import PipelineConfig
@@ -200,6 +252,12 @@ def test_ui_sdxl_round_trip(qapp):
     page.sdxl_tile_combo.setCurrentIndex(tiles.index(768))
     page.sdxl_overlap_spin.setValue(64)
     page.sdxl_seed_spin.setValue(1234)
+    # the checkbox + scale combo control the standalone detail pass
+    assert page.sdxl_hires_cb.isChecked() is False
+    page.sdxl_hires_cb.setChecked(True)
+    scales = [page.sdxl_hires_scale_combo.itemData(i) for i in range(page.sdxl_hires_scale_combo.count())]
+    assert scales == [1, 2, 3, 4]
+    page.sdxl_hires_scale_combo.setCurrentIndex(scales.index(2))
     # the 1x (detail only) scale is offered for the SDXL models, not for other models
     models = [page.sr_combo.itemData(i) for i in range(page.sr_combo.count())]
     page.sr_combo.setCurrentIndex(models.index("sdxl_hires_x2"))
@@ -211,4 +269,5 @@ def test_ui_sdxl_round_trip(qapp):
     assert data["sdxl_denoise"] == pytest.approx(0.40) and data["sdxl_steps"] == 30
     assert data["sdxl_cfg"] == pytest.approx(6.5) and data["sdxl_tile"] == 768
     assert data["sdxl_overlap"] == 64 and data["sdxl_seed"] == 1234
+    assert data["sdxl_hires_enabled"] is True and data["sdxl_hires_scale"] == 2
     page.deleteLater()

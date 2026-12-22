@@ -81,6 +81,8 @@ class PipelineConfig:
     grain_enabled: bool = False
     grain_strength: float = 1.5
     # SDXL "HiRes Fix" detail pass (tiled img2img at low denoise)
+    sdxl_hires_enabled: bool = False  # run the SDXL detail pass after the upscale passes (or alone)
+    sdxl_hires_scale: int = 1  # 1 = detail only (same size), 2/3/4 = also upscale
     sdxl_prompt: str = ""
     sdxl_negative: str = ""
     sdxl_denoise: float = 0.30
@@ -173,6 +175,8 @@ class PipelineConfig:
             fi_target_fps=s.fi_target_fps,
             fi_multiplier=s.fi_multiplier,
             fi_dedup_threshold=s.fi_dedup_threshold,
+            sdxl_hires_enabled=bool(getattr(s, "sdxl_hires_enabled", False)),
+            sdxl_hires_scale=int(getattr(s, "sdxl_hires_scale", 1) or 1),
             sdxl_prompt=getattr(s, "sdxl_prompt", "") or "",
             sdxl_negative=getattr(s, "sdxl_negative", "") or "",
             sdxl_denoise=float(getattr(s, "sdxl_denoise", 0.30) or 0.30),
@@ -253,18 +257,26 @@ class PipelineConfig:
         )
 
     def upscale_config(self):
-        """UpscaleConfig for this pipeline, or None when SR is disabled."""
-        if not self.sr_enabled:
+        """UpscaleConfig for this pipeline, or None when neither SR nor the SDXL HiRes Fix pass is enabled."""
+        if not self.sr_enabled and not self.sdxl_hires_enabled:
             return None
         from ..stages.upscale.stage import SRPassConfig, UpscaleConfig  # lazy: pulls torch deps
 
         passes = []
         raw_passes = getattr(self, "sr_passes", None) or []
-        for p in raw_passes:
-            if isinstance(p, dict) and p.get("model"):
-                passes.append(SRPassConfig(model=p["model"], scale=p.get("scale"), backend=p.get("backend", self.inference_backend)))
-            elif isinstance(p, SRPassConfig):
-                passes.append(p)
+        if self.sr_enabled:
+            for p in raw_passes:
+                if isinstance(p, dict) and p.get("model"):
+                    passes.append(SRPassConfig(model=p["model"], scale=p.get("scale"), backend=p.get("backend", self.inference_backend)))
+                elif isinstance(p, SRPassConfig):
+                    passes.append(p)
+            if not passes and self.sdxl_hires_enabled:
+                # keep the classic single pass when the SDXL pass is appended below
+                passes = [SRPassConfig(model=self.sr_model, scale=self.sr_scale, backend=self.inference_backend)]
+        if self.sdxl_hires_enabled:
+            scale = max(1, min(4, int(self.sdxl_hires_scale or 1)))
+            model = "sdxl_hires_x4" if scale >= 3 else "sdxl_hires_x2"
+            passes.append(SRPassConfig(model=model, scale=scale, backend=self.inference_backend))
 
         return UpscaleConfig(
             enabled=True,

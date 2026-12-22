@@ -73,6 +73,8 @@ class Settings:
     grain_enabled: bool = False  # FFmpeg noise film grain at the final encode (masks residual micro-flicker)
     grain_strength: float = 1.5  # percent luminance grain (FFmpeg noise alls = strength * 10)
     # SDXL "HiRes Fix" detail pass (tiled img2img at low denoise)
+    sdxl_hires_enabled: bool = False  # run the SDXL detail pass after the upscale passes (or alone)
+    sdxl_hires_scale: int = 1  # 1 = detail only (same size), 2/3/4 = also upscale
     sdxl_prompt: str = ""
     sdxl_negative: str = ""
     sdxl_denoise: float = 0.30

@@ -77,6 +77,9 @@ code folder and weights (all gitignored), and the app runs it as a child process
   (SDXL base 1.0 fp16) with `strength = denoise` (default 0.30, effective steps =
   `steps * denoise`) and are feather-blended back together. The prompt/negative prompt
   are encoded once per process; the seed is fixed (seed + tile index) to limit flicker.
+  `sdxl_hires_enabled` + `sdxl_hires_scale` (1..4) make `upscale_config()` append the SDXL
+  pass (`sdxl_hires_x2` for 1–2, `sdxl_hires_x4` for 3–4) after the upscale passes — or
+  run it alone when `sr_enabled` is off; with the checkbox off the pass list is unchanged.
   Settings `sdxl_prompt`, `sdxl_negative`, `sdxl_denoise`, `sdxl_steps`, `sdxl_cfg`,
   `sdxl_tile`, `sdxl_overlap`, `sdxl_seed` flow Settings → PipelineConfig →
   UpscaleConfig → `EngineStreamRunner(extra_args=...)` and are part of the content
