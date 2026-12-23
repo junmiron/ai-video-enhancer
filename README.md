@@ -67,10 +67,12 @@ output on top.
   super-resolution with Demucs/DeFormer stems, and **Overtone** 48 kHz stereo bandwidth
   extension / codec restoration (mp3/wav/flac → m4a/flac/wav/mp3).
 - **AI image edit** (Image tab, one *Model* selector): **Ideogram 4.6 dev** (gated HF weights,
-  non-commercial, 9.3B flow-matching DiT, 12 steps) or **Qwen-Image-Edit-2511** (Apache-2.0,
+  non-commercial, 9.3B flow-matching DiT, 12 steps), **Qwen-Image-Edit-2511** (Apache-2.0,
   20B MMDiT + Qwen2.5-VL-7B, 40 steps, true CFG 4.0, 4-bit NF4 transformer, components offloaded
-  one at a time) — prompt-driven edit before widescreen/upscale/face, with a before/after
-  preview on the Preview page; plus the Ideogram Outpaint LoRA for image widescreen expansion.
+  one at a time) or **Qwen-Image-Edit-2511 — Multiple Angles LoRA** (the same model + the fal camera-view
+  LoRA: 96 poses from Azimuth / Elevation / Distance combos + LoRA strength) — prompt-driven edit
+  before widescreen/upscale/face, with a before/after preview on the Preview page; plus the
+  Ideogram Outpaint LoRA for image widescreen expansion.
 - **Home workspace** with Video / Audio / Image tabs: drop a file and set the options
   right below it — each tab shows the Advanced options for that media type (the Video
   tab the whole page minus About, the Image tab only the image groups, the Audio tab a

@@ -38,6 +38,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--guidance", type=float, default=4.0, help="true_cfg_scale (the card's value is 4.0)")
     ap.add_argument("--quant", default="nf4", choices=("nf4", "bf16"),
                     help="transformer quantization: nf4 (bitsandbytes 4-bit, default) or bf16 (needs >41 GB VRAM)")
+    ap.add_argument("--lora", default="",
+                    help="path to a LoRA safetensors for the transformer (diffusers/PEFT keys, e.g. the "
+                         "fal Multiple Angles LoRA); loaded with pipe.load_lora_weights")
+    ap.add_argument("--lora-strength", dest="lora_strength", type=float, default=1.0,
+                    help="LoRA adapter weight via set_adapters (the Multiple Angles LoRA: 0.8-1.0, start 0.9)")
     ap.add_argument("--device", default="cuda")
     return ap.parse_args(argv)
 
@@ -88,7 +93,8 @@ def main(argv: list[str] | None = None) -> int:
     steps = max(1, int(a.steps or 40))
     print(
         f"[qwen] input {ref.width}x{ref.height}, quant {a.quant}, steps {steps}, seed {a.seed}, "
-        f"true_cfg_scale {a.guidance:g}",
+        f"true_cfg_scale {a.guidance:g}, lora {os.path.basename(a.lora) if a.lora else 'none'} "
+        f"@{a.lora_strength:g}",
         flush=True,
     )
 
@@ -107,6 +113,21 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     load_s = time.time() - t0
     print(f"[qwen] model ready in {load_s:.1f}s (quant={a.quant}, device={a.device})", flush=True)
+
+    if a.lora:
+        if not os.path.isfile(a.lora):
+            print(f"ERROR LoRA file not found: {a.lora}", flush=True)
+            return 3
+        progress(0.30, f"loading LoRA {os.path.basename(a.lora)}")
+        try:
+            # diffusers PEFT path: attaches LoRA adapters to the (possibly 4-bit) transformer Linears;
+            # set_adapters scales them (0.8-1.0 for the Multiple Angles LoRA, 0.9 recommended)
+            pipe.load_lora_weights(a.lora, adapter_name="adapter")
+            pipe.set_adapters(["adapter"], adapter_weights=[float(a.lora_strength)])
+        except Exception as exc:
+            print(f"ERROR LoRA load failed: {type(exc).__name__}: {exc}", flush=True)
+            return 3
+        print(f"[qwen] LoRA {os.path.basename(a.lora)} active at strength {a.lora_strength:g}", flush=True)
 
     state = {"last": -1}
 

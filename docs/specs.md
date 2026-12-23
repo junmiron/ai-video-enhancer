@@ -260,8 +260,8 @@ run_image_pipeline`, everything else → the video pipeline (unchanged).
   `audio_output_format`.
 - **Image** (`image_pipeline.py`): `decode_image()` (PIL, EXIF transpose, RGB);
   optional **AI image edit** first (`ideogram_enabled` = the enable switch, `ai_edit_model`
-  = engine selector `"ideogram"` (default) | `"qwen"`, `ideogram_prompt` required, shared
-  `ideogram_steps` (Ideogram 12 / Qwen 40) and `ideogram_seed`):
+  = engine selector `"ideogram"` (default) | `"qwen"` | `"qwen_angles"`, `ideogram_prompt`
+  required, shared `ideogram_steps` (Ideogram 12 / Qwen 40) and `ideogram_seed`):
   - `ai_edit_model="ideogram"` — **Ideogram 4.6 AI edit**: `ideogram_variant` fp8|nf4,
     `ideogram_snapback`; `aive.stages.ideogram.ideogram_edit()` runs
     `engines/helpers/engine_ideogram.py` in `engines/venv_ideogram` (ideogram4 9.3B DiT, 12 steps,
@@ -285,11 +285,30 @@ run_image_pipeline`, everything else → the video pipeline (unchanged).
     RTX 5090 (NF4, 1024×768, 40 steps, true CFG 4.0): ~28.6 s load warm / ~99 s cold + 128.5 s
     sampling (~2.8 s/step, two transformer passes per step for true CFG), 166 s whole image job,
     peak VRAM 18,255 MiB.
+  - `ai_edit_model="qwen_angles"` — **Qwen-Image-Edit-2511 + Multiple Angles LoRA**
+    (`fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA`, Apache-2.0, 295 MB, rank 16, diffusers/PEFT
+    keys `transformer.transformer_blocks…`): same engine/weights/quant/sampler as `"qwen"`, but the
+    prompt is **composed** as `<sks> <azimuth> <elevation> <distance>` from
+    `qwen_edit_angles_azimuth` (8 descriptors) / `qwen_edit_angles_elevation` (4) /
+    `qwen_edit_angles_distance` (3) = 96 poses (`qwen_angles_prompt()` validates the
+    descriptors; `ideogram_prompt` is ignored; stage stays `qwen_edit`, events `stage="qwen_edit"`);
+    the LoRA at `qwen_angles_lora()` (`<engines>/apps/qwen/loras/qwen-image-edit-2511-multiple-angles-lora.safetensors`,
+    fetched by `install_qwen` via `hf_hub_download`) is passed as `--lora <path> --lora-strength
+    <qwen_edit_angles_strength 0.9>`; the helper does `pipe.load_lora_weights(path,
+    adapter_name="adapter")` + `pipe.set_adapters(["adapter"], adapter_weights=[strength])` after
+    the pipeline is built (PEFT LoRA on the 4-bit transformer) and exits 3 on failure.
+    `qwen_angles_installed()` = engine + LoRA file; `qwen_angles_hint()` names the setup command.
+    Measured (RTX 5090, 1024×768, 40 steps, strength 0.9, seed 0): LoRA attach 0.9 s, sampling
+    122 s (~3.05 s/step), helper 274 s (load 124.6 s), whole image job 284 s, peak VRAM 18,255 MiB;
+    `peft>=0.15` is required in `engines/venv_qwen` (`load_lora_weights` raises "PEFT backend is
+    required" without it).
   - Both engines share `aive.stages.ideogram._run_helper(cmd, control, timeout, what,
     engine, tag)` (progress streaming, cancel/timeout kill tree). The UI group
     `GROUP_IDEOGRAM` = "AI image edit (Ideogram 4.6 / Qwen-Image-Edit 2511)" holds the **Model**
     selector (`ai_edit_model_combo`), the shared prompt/steps/seed and the engine-specific
-    controls (Variant + Snapback = Ideogram only; Guidance = Qwen only;
+    controls (Variant + Snapback = Ideogram only; Guidance = Qwen only; Azimuth / Elevation /
+    Distance + LoRA strength + the composed-prompt preview = `qwen_angles` only, where the Edit
+    prompt box is disabled;
     `_sync_ideogram_state` + `_sync_ai_model_defaults` move Steps 12↔40 on a model switch while
     it still holds the other model's default).
   Then
@@ -307,7 +326,8 @@ run_image_pipeline`, everything else → the video pipeline (unchanged).
   `run_gui.main()` at start-up to clear leftovers of killed runs (fresh folders and
   `keep_workspace` are respected). Artifact reports go to `reports_dir()/<job_id>/`
   (`%APPDATA%\ai-video-enhancer\reports`), not to the temp workspace.
-  The `ideogram_*`, `ai_edit_model` and `qwen_edit_guidance` PipelineConfig fields are in
+  The `ideogram_*`, `ai_edit_model`, `qwen_edit_guidance` and `qwen_edit_angles_*` PipelineConfig
+  fields are in
   `_NON_CONTENT_FIELDS` (video jobs ignore them; they never invalidate video resume). Image jobs finish on the
   **Preview** page in image mode: `PreviewPage.set_image_job(src, out)` shows the
   source (before) and result (after) in the split compare widget with a

@@ -32,6 +32,12 @@ from PySide6.QtWidgets import (
 from ... import __version__ as APP_VERSION
 from ...config import APP_DISPLAY
 from ...models.registry import list_models
+from ...stages.qwen_edit import (
+    QWEN_ANGLES_AZIMUTHS,
+    QWEN_ANGLES_DISTANCES,
+    QWEN_ANGLES_ELEVATIONS,
+    qwen_angles_prompt,
+)
 from ...update import UpdateResult, check_for_updates
 from ..estimates import estimate_output_bytes, human_bytes
 from ..presets import PRESETS, PRESET_ORDER
@@ -79,7 +85,7 @@ IMAGE_GROUPS = (
 
 
 #: default Steps per AI image edit model (the Model combo moves the Steps spin between these)
-_AI_EDIT_STEP_DEFAULTS = {"ideogram": 12, "qwen": 40}
+_AI_EDIT_STEP_DEFAULTS = {"ideogram": 12, "qwen": 40, "qwen_angles": 40}
 
 
 def audio_mode_gates(mode: str) -> dict[str, bool]:
@@ -834,13 +840,17 @@ class SettingsPage(QWidget):
         self.ai_edit_model_combo = _tight(QComboBox(), 24)
         self.ai_edit_model_combo.addItem("Ideogram 4.6 dev — non-commercial, 12 steps", "ideogram")
         self.ai_edit_model_combo.addItem("Qwen-Image-Edit 2511 — Apache-2.0, 40 steps, NF4", "qwen")
+        self.ai_edit_model_combo.addItem("Qwen-Image-Edit 2511 — Multiple Angles LoRA (camera views)", "qwen_angles")
         self.ai_edit_model_combo.setToolTip(
             "Ideogram 4.6 dev (ideogram-ai/Ideogram-4.6-dev): 9.3B flow-matching DiT + Qwen3-VL text encoder, "
             "12 steps, no CFG, snapback keeps unedited pixels; weights gated on Hugging Face (accept the licence, "
             "hf auth login, then python engines/setup_engines.py ideogram).\n"
             "Qwen-Image-Edit-2511 (Qwen/Qwen-Image-Edit-2511): 20B MMDiT + Qwen2.5-VL-7B text encoder, 40 steps, "
             "true CFG 4.0, 4-bit NF4 transformer (components offloaded one at a time to the GPU); weights are "
-            "public Apache-2.0 (~58 GB, python engines/setup_engines.py qwen)."
+            "public Apache-2.0 (~58 GB, python engines/setup_engines.py qwen).\n"
+            "Multiple Angles LoRA (fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA): the same Qwen-Image-Edit-2511 "
+            "model plus a camera-view LoRA — 96 poses (8 azimuths x 4 elevations x 3 distances); the prompt is "
+            "composed for you as '<sks> azimuth elevation distance'."
         )
         id_r0.addWidget(self.ai_edit_model_combo, 1)
         self._ai_model_prev = "ideogram"
@@ -909,6 +919,59 @@ class SettingsPage(QWidget):
         id_r4.addWidget(self.qwen_guidance_spin)
         id_r4.addStretch(1)
         gl.addLayout(id_r4)
+
+        # Multiple Angles LoRA (qwen_angles): 8 azimuths x 4 elevations x 3 distances = 96 poses.
+        # The LoRA's prompt is composed as "<sks> <azimuth> <elevation> <distance>" (fixed format).
+        id_r5 = QHBoxLayout()
+        self.qwen_azimuth_lbl = QLabel("Azimuth:")
+        id_r5.addWidget(self.qwen_azimuth_lbl)
+        self.qwen_azimuth_combo = _tight(QComboBox(), 18)
+        for _az in QWEN_ANGLES_AZIMUTHS:
+            self.qwen_azimuth_combo.addItem(_az, _az)
+        self.qwen_azimuth_combo.setToolTip("Horizontal rotation around the subject (0 deg = front view, 90 = right side, 180 = back).")
+        id_r5.addWidget(self.qwen_azimuth_combo, 1)
+        self.qwen_elevation_lbl = QLabel("Elevation:")
+        id_r5.addWidget(self.qwen_elevation_lbl)
+        self.qwen_elevation_combo = _tight(QComboBox(), 14)
+        for _el in QWEN_ANGLES_ELEVATIONS:
+            self.qwen_elevation_combo.addItem(_el, _el)
+        self.qwen_elevation_combo.setCurrentIndex(1)  # eye-level shot
+        self.qwen_elevation_combo.setToolTip("Camera height: low-angle (-30 deg), eye-level (0), elevated (30), high-angle (60).")
+        id_r5.addWidget(self.qwen_elevation_combo, 1)
+        gl.addLayout(id_r5)
+
+        id_r6 = QHBoxLayout()
+        self.qwen_distance_lbl = QLabel("Distance:")
+        id_r6.addWidget(self.qwen_distance_lbl)
+        self.qwen_distance_combo = _tight(QComboBox(), 12)
+        for _di in QWEN_ANGLES_DISTANCES:
+            self.qwen_distance_combo.addItem(_di, _di)
+        self.qwen_distance_combo.setCurrentIndex(1)  # medium shot
+        self.qwen_distance_combo.setToolTip("close-up (x0.6), medium shot (x1.0), wide shot (x1.8).")
+        id_r6.addWidget(self.qwen_distance_combo)
+        self.qwen_angles_strength_lbl = QLabel("LoRA strength:")
+        id_r6.addWidget(self.qwen_angles_strength_lbl)
+        self.qwen_angles_strength_spin = QDoubleSpinBox()
+        self.qwen_angles_strength_spin.setRange(0.0, 1.5)
+        self.qwen_angles_strength_spin.setSingleStep(0.05)
+        self.qwen_angles_strength_spin.setDecimals(2)
+        self.qwen_angles_strength_spin.setValue(0.9)
+        self.qwen_angles_strength_spin.setToolTip(
+            "Multiple Angles LoRA strength: the LoRA card recommends 0.8-1.0, starting at 0.9."
+        )
+        id_r6.addWidget(self.qwen_angles_strength_spin)
+        id_r6.addStretch(1)
+        gl.addLayout(id_r6)
+
+        id_r7 = QHBoxLayout()
+        self.qwen_angles_preview_lbl = QLabel("")
+        self.qwen_angles_preview_lbl.setStyleSheet(f"color: {DIM};")
+        self.qwen_angles_preview_lbl.setToolTip(
+            "The prompt the Multiple Angles LoRA receives: '<sks> azimuth elevation distance' (fixed format)."
+        )
+        id_r7.addWidget(self.qwen_angles_preview_lbl)
+        id_r7.addStretch(1)
+        gl.addLayout(id_r7)
         lay.addWidget(g)
 
         # -- Image output (single-image jobs) ---------------------------------------
@@ -1151,7 +1214,8 @@ class SettingsPage(QWidget):
             self.audio_mode_combo, self.audio_denoise_combo,
             self.audio_sr_model_combo, self.audio_sr_steps_combo, self.audio_separator_combo,
             self.audio_overtone_variant_combo, self.audio_overtone_steps_combo,
-            self.ideogram_variant_combo, self.ai_edit_model_combo, self.ltx_mode_combo, self.ltx_scale_combo,
+            self.ideogram_variant_combo, self.ai_edit_model_combo, self.qwen_azimuth_combo,
+            self.qwen_elevation_combo, self.qwen_distance_combo, self.ltx_mode_combo, self.ltx_scale_combo,
         ):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
         for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin,
@@ -1161,7 +1225,7 @@ class SettingsPage(QWidget):
                   self.face_smooth_spin, self.face_anchor_spin, self.face_preclean_spin,
                   self.image_quality_spin, self.ideogram_steps_spin, self.ideogram_seed_spin,
                   self.ltx_window_spin, self.ltx_tiles_spin, self.ws_outpaint_strength_spin,
-                  self.qwen_guidance_spin):
+                  self.qwen_guidance_spin, self.qwen_angles_strength_spin):
             w.valueChanged.connect(self._on_change)
         for w in (
             self.sr_cb, self.sr_pass2_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
@@ -1506,6 +1570,13 @@ class SettingsPage(QWidget):
             self._ai_model_prev = self.ai_edit_model_combo.currentData() or "ideogram"
             _qg = getattr(s, "qwen_edit_guidance", 4.0)
             self.qwen_guidance_spin.setValue(4.0 if _qg is None else float(_qg))
+            self._set_combo_by_data(self.qwen_azimuth_combo, getattr(s, "qwen_edit_angles_azimuth", "front view"))
+            self._set_combo_by_data(self.qwen_elevation_combo,
+                                    getattr(s, "qwen_edit_angles_elevation", "eye-level shot"))
+            self._set_combo_by_data(self.qwen_distance_combo,
+                                    getattr(s, "qwen_edit_angles_distance", "medium shot"))
+            _qs = getattr(s, "qwen_edit_angles_strength", 0.9)
+            self.qwen_angles_strength_spin.setValue(0.9 if _qs is None else float(_qs))
             _id_prompt = str(getattr(s, "ideogram_prompt", "") or "")
             if self.ideogram_prompt_edit.text() != _id_prompt:
                 self.ideogram_prompt_edit.setText(_id_prompt)
@@ -1568,6 +1639,10 @@ class SettingsPage(QWidget):
             "ideogram_enabled": bool(self.ideogram_cb.isChecked()),
             "ai_edit_model": self.ai_edit_model_combo.currentData() or "ideogram",
             "qwen_edit_guidance": float(self.qwen_guidance_spin.value()),
+            "qwen_edit_angles_azimuth": self.qwen_azimuth_combo.currentData() or "front view",
+            "qwen_edit_angles_elevation": self.qwen_elevation_combo.currentData() or "eye-level shot",
+            "qwen_edit_angles_distance": self.qwen_distance_combo.currentData() or "medium shot",
+            "qwen_edit_angles_strength": float(self.qwen_angles_strength_spin.value()),
             "ideogram_prompt": self.ideogram_prompt_edit.text().strip(),
             "ideogram_variant": self.ideogram_variant_combo.currentData() or "fp8",
             "ideogram_steps": int(self.ideogram_steps_spin.value()),
@@ -1792,17 +1867,36 @@ class SettingsPage(QWidget):
 
     def _sync_ideogram_state(self) -> None:
         """The AI image edit options only apply when the edit is enabled; Variant + snapback are
-        Ideogram-4.6-only, Guidance is Qwen-Image-Edit-2511-only."""
+        Ideogram-4.6-only, Guidance is Qwen-Image-Edit-only, and the Multiple Angles pose combos +
+        LoRA strength only apply to the qwen_angles model (which composes its own prompt)."""
         on = self.ideogram_cb.isChecked()
-        is_qwen = (self.ai_edit_model_combo.currentData() or "ideogram") == "qwen"
-        for w in (self.ai_edit_model_lbl, self.ai_edit_model_combo, self.ideogram_prompt_lbl,
-                  self.ideogram_prompt_edit, self.ideogram_steps_lbl, self.ideogram_steps_spin,
-                  self.ideogram_seed_lbl, self.ideogram_seed_spin):
+        model = self.ai_edit_model_combo.currentData() or "ideogram"
+        is_qwen = model in ("qwen", "qwen_angles")
+        is_angles = model == "qwen_angles"
+        for w in (self.ai_edit_model_lbl, self.ai_edit_model_combo, self.ideogram_steps_lbl,
+                  self.ideogram_steps_spin, self.ideogram_seed_lbl, self.ideogram_seed_spin):
             w.setEnabled(on)
+        for w in (self.ideogram_prompt_lbl, self.ideogram_prompt_edit):
+            w.setEnabled(on and not is_angles)
         for w in (self.ideogram_variant_lbl, self.ideogram_variant_combo, self.ideogram_snapback_cb):
             w.setEnabled(on and not is_qwen)
         for w in (self.qwen_guidance_lbl, self.qwen_guidance_spin):
             w.setEnabled(on and is_qwen)
+        for w in (self.qwen_azimuth_lbl, self.qwen_azimuth_combo, self.qwen_elevation_lbl,
+                  self.qwen_elevation_combo, self.qwen_distance_lbl, self.qwen_distance_combo,
+                  self.qwen_angles_strength_lbl, self.qwen_angles_strength_spin):
+            w.setEnabled(on and is_angles)
+        self.qwen_angles_preview_lbl.setEnabled(on and is_angles)
+        if is_angles:
+            self.qwen_angles_preview_lbl.setText(
+                "Prompt: " + qwen_angles_prompt(
+                    self.qwen_azimuth_combo.currentData() or "front view",
+                    self.qwen_elevation_combo.currentData() or "eye-level shot",
+                    self.qwen_distance_combo.currentData() or "medium shot",
+                )
+            )
+        else:
+            self.qwen_angles_preview_lbl.setText("")
 
     def _sync_ai_model_defaults(self) -> None:
         """Switching the AI edit Model moves Steps to the new model's default while the spin still

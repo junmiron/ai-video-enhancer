@@ -108,10 +108,16 @@ class Settings:
     ideogram_seed: int = 0
     ideogram_snapback: bool = True  # Ideogram only: restore the pixels the edit did not change from the input
     # AI image edit engine selector (Image tab; the group is the former "Ideogram 4.6 AI edit"):
-    # "ideogram" = Ideogram 4.6 dev (gated weights, non-commercial licence, 12 steps) or
-    # "qwen" = Qwen-Image-Edit-2511 (Apache-2.0, 20B MMDiT, NF4 transformer, 40 steps, true CFG 4.0)
+    # "ideogram" = Ideogram 4.6 dev (gated weights, non-commercial licence, 12 steps),
+    # "qwen" = Qwen-Image-Edit-2511 (Apache-2.0, 20B MMDiT, NF4 transformer, 40 steps, true CFG 4.0),
+    # "qwen_angles" = Qwen-Image-Edit-2511 + fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA
+    # (96 camera poses: the prompt is "<sks> <azimuth> <elevation> <distance>" from the fields below)
     ai_edit_model: str = "ideogram"
     qwen_edit_guidance: float = 4.0  # Qwen-Image-Edit true_cfg_scale (the model card's value)
+    qwen_edit_angles_azimuth: str = "front view"
+    qwen_edit_angles_elevation: str = "eye-level shot"
+    qwen_edit_angles_distance: str = "medium shot"
+    qwen_edit_angles_strength: float = 0.9  # LoRA strength (the card: 0.8-1.0, start with 0.9)
 
     # Artifact QA / restore (M4) — design.md §4.4 user controls
     qa_enabled: bool = True

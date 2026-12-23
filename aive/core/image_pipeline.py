@@ -51,27 +51,48 @@ def run_image_pipeline(
     # AI image edit first (optional; ``ai_edit_model`` picks the engine): edits the source image
     # from a prompt at the same size; the frame stages (widescreen / upscale / SDXL HiRes Fix /
     # face / QA) then work on the edited image.  Ideogram 4.6 (gated weights) or
-    # Qwen-Image-Edit-2511 (Apache-2.0) — both are one-shot helper processes.
+    # Qwen-Image-Edit-2511 (Apache-2.0; plain edit or + the fal Multiple Angles LoRA, whose
+    # prompt is composed from the azimuth / elevation / distance settings) — one-shot helpers.
     if getattr(cfg, "ideogram_enabled", False):
         if control.cancelled:
             raise PipelineCancelled()
         _edit_model = str(getattr(cfg, "ai_edit_model", "ideogram") or "ideogram")
-        if _edit_model == "qwen":
-            from ..stages.qwen_edit import qwen_edit
+        if _edit_model in ("qwen", "qwen_angles"):
+            from ..stages.qwen_edit import (
+                QWEN_ANGLES_STRENGTH,
+                qwen_angles_lora,
+                qwen_angles_prompt,
+                qwen_edit,
+            )
 
+            _angles = _edit_model == "qwen_angles"
+            _lora = qwen_angles_lora() if _angles else None
+            _lora_strength = float(getattr(cfg, "qwen_edit_angles_strength", QWEN_ANGLES_STRENGTH)) if _angles else 0.9
+            if _angles:
+                _prompt = qwen_angles_prompt(
+                    str(getattr(cfg, "qwen_edit_angles_azimuth", "front view") or "front view"),
+                    str(getattr(cfg, "qwen_edit_angles_elevation", "eye-level shot") or "eye-level shot"),
+                    str(getattr(cfg, "qwen_edit_angles_distance", "medium shot") or "medium shot"),
+                )
+            else:
+                _prompt = str(getattr(cfg, "ideogram_prompt", "") or "")
             _emit(StageStarted(stage="qwen_edit", total_frames=1))
             t_ide = time.time()
-            log.info("Qwen-Image-Edit-2511: %s (%d steps, seed %d, guidance %g)",
-                     str(getattr(cfg, "ideogram_prompt", ""))[:200],
+            log.info("Qwen-Image-Edit-2511%s: %s (%d steps, seed %d, guidance %g%s)",
+                     " Multiple Angles" if _angles else "",
+                     _prompt[:200],
                      int(getattr(cfg, "ideogram_steps", 40) or 40),
                      int(getattr(cfg, "ideogram_seed", 0) or 0),
-                     float(getattr(cfg, "qwen_edit_guidance", 4.0)))
+                     float(getattr(cfg, "qwen_edit_guidance", 4.0)),
+                     f", LoRA {_lora.name} @{_lora_strength:g}" if _lora is not None else "")
             frame = qwen_edit(
                 frame,
-                str(getattr(cfg, "ideogram_prompt", "") or ""),
+                _prompt,
                 steps=int(getattr(cfg, "ideogram_steps", 40) or 40),
                 seed=int(getattr(cfg, "ideogram_seed", 0) or 0),
                 guidance=float(getattr(cfg, "qwen_edit_guidance", 4.0)),
+                lora=_lora,
+                lora_strength=_lora_strength,
                 control=control,
             )
             h, w = frame.shape[:2]

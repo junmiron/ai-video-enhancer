@@ -134,6 +134,8 @@ ENGINES = ("relayvsr", "vosr", "kandinsky", "ltx", "audio", "overtone", "diffusi
 # Qwen2.5-VL-7B text encoder 16.6 GB + VAE 0.25 GB) -- too big for a 32 GB card in BF16, so the
 # helper quantizes the transformer to 4-bit NF4 with bitsandbytes (diffusers
 # PipelineQuantizationConfig) and offloads the components one at a time.
+QWEN_ANGLES_HF = "fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA"
+QWEN_ANGLES_LORA = "qwen-image-edit-2511-multiple-angles-lora.safetensors"
 QWEN_EDIT_HF = "Qwen/Qwen-Image-Edit-2511"
 QWEN_EDIT_PATTERNS = (
     "model_index.json",
@@ -491,7 +493,7 @@ def install_qwen(with_weights: bool) -> None:
     pip("qwen", "torch==2.12.1", "torchvision==0.27.1", index=TORCH_CU130)
     # diffusers 0.43 needs huggingface-hub >= 1.32 (do not pin hub < 1 here)
     pip("qwen", "diffusers==0.43.0", "transformers==5.27.1", "accelerate==1.16.0", "safetensors==0.8.0",
-        "bitsandbytes>=0.48", "pillow>=10", "numpy>=1.24,<3")
+        "bitsandbytes>=0.48", "peft>=0.15", "pillow>=10", "numpy>=1.24,<3")
     app = APPS / "qwen"
     app.mkdir(parents=True, exist_ok=True)
     if not with_weights:
@@ -502,6 +504,15 @@ def install_qwen(with_weights: bool) -> None:
         "from huggingface_hub import snapshot_download\n"
         f"print(snapshot_download({QWEN_EDIT_HF!r}, allow_patterns={list(QWEN_EDIT_PATTERNS)!r}, "
         f"local_dir={str(app / 'weights')!r}))\n"
+    )
+    run([str(vp), "-c", code], cwd=app, env=env)
+    # Multiple Angles LoRA (fal, public, Apache-2.0, 295 MB): camera-view control for the
+    # "Qwen-Image-Edit 2511 — Multiple Angles LoRA" selector option.
+    lora_dir = app / "loras"
+    lora_dir.mkdir(parents=True, exist_ok=True)
+    code = (
+        "from huggingface_hub import hf_hub_download\n"
+        f"print('ok', hf_hub_download({QWEN_ANGLES_HF!r}, {QWEN_ANGLES_LORA!r}, local_dir={str(lora_dir)!r}))\n"
     )
     run([str(vp), "-c", code], cwd=app, env=env)
 

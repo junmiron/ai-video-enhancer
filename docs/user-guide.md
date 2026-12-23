@@ -104,14 +104,16 @@ just convert the format. *Analyze & suggest* still works on the Audio tab.
 
 **Image tab** — the Advanced groups that apply to a single image: Upscale, SDXL HiRes
 Fix, Artifact detection & repair, Widescreen expansion (incl. the Ideogram 4.6 Outpaint
-LoRA mode), Face restoration, **AI image edit** (Ideogram 4.6 / Qwen-Image-Edit 2511)
-and **Image output** (PNG / JPEG / WebP + quality). Its Preset combo lists the
+LoRA mode), Face restoration, **AI image edit** (Ideogram 4.6 / Qwen-Image-Edit 2511,
+incl. the Multiple Angles camera-view LoRA) and **Image output** (PNG / JPEG / WebP +
+quality). Its Preset combo lists the
 image presets: *Anime image x2*, *Photo restore x4*, *Old photo (face + denoise)*, *AI
 detail pass (SDXL HiRes Fix 1×)*.
 
 **AI image edit** (image files only, runs before widescreen / upscale / face) — group
 *AI image edit (Ideogram 4.6 / Qwen-Image-Edit 2511)*: tick *Enable AI image edit*, pick the
-**Model** (**Ideogram 4.6 dev** or **Qwen-Image-Edit 2511**), write the **Edit prompt**
+**Model** (**Ideogram 4.6 dev**, **Qwen-Image-Edit 2511** or **Qwen-Image-Edit 2511 —
+Multiple Angles LoRA**, which composes its own prompt — see below), write the **Edit prompt**
 (describe one change, e.g. "make the sky a sunset, keep everything else the same"), **Steps**
 (12 for Ideogram, 40 for Qwen — switching the Model moves the spin to that model's default
 unless you changed it) and **Seed**. The image comes back at the same size. When the job
@@ -131,6 +133,25 @@ finishes the app opens the **Preview** page with the before/after split view.
   each because of true CFG), 166 s for the whole image job, **peak VRAM ≈ 18 GB**; the first
   cold run loaded the 54 GB in ~99 s. The critical layers (`transformer_blocks.0.img_mod`,
   `proj_out`) are kept in bfloat16 — quantizing them to NF4 destroys the output (noisy images).
+- **Qwen-Image-Edit 2511 — Multiple Angles LoRA** (`fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA`,
+  Apache-2.0, 295 MB): the same Qwen-Image-Edit-2511 model plus a **camera-view LoRA** that
+  re-shoots the subject from another viewpoint — **96 poses** = **Azimuth** (8: front view,
+  front-right quarter view, right side view, back-right quarter view, back view, back-left
+  quarter view, left side view, front-left quarter view) × **Elevation** (4: low-angle shot,
+  eye-level shot, elevated shot, high-angle shot) × **Distance** (3: close-up, medium shot,
+  wide shot), and **LoRA strength** (the card: 0.8–1.0, start at 0.9). The LoRA's prompt format
+  is fixed (`<sks> azimuth elevation distance`), so the app composes it for you: the grey line
+  under the controls shows the exact prompt, e.g. `<sks> right side view high-angle shot medium
+  shot`, and the **Edit prompt** box greys out (switching the Model back to Qwen-Image-Edit 2511
+  re-enables it). It works best on a clear subject — an object, product, person or building —
+  with good lighting; a flat landscape has no canonical "other side". Same weights, NF4 setup,
+  steps and guidance as Qwen-Image-Edit 2511; `python engines/setup_engines.py qwen` also
+  downloads the LoRA into `engines/apps/qwen/loras/`. The app passes it to diffusers as
+  `pipe.load_lora_weights(...)` + `pipe.set_adapters(["adapter"], adapter_weights=[strength])`.
+  Measured on the RTX 5090 (1024×768, 40 steps, strength 0.9, seed 0): the LoRA attaches in
+  **0.9 s**, sampling takes **122 s** (≈3 s/step), the whole image job **284 s** with a 125 s
+  model load (warm loads vary 34–125 s with the disk cache), **peak VRAM 18.3 GB**; the test
+  image rotated to a high right-side view with the object unchanged and no noise.
 
 > Speed on the RTX 5090 (fp8, 768×512, 12 steps): about **3 minutes per image** — ~2.5 min
 > loading the 17 GB of weights + ~20 s generating — peak VRAM ≈ 23 GB. The model is loaded
@@ -147,7 +168,8 @@ finishes the app opens the **Preview** page with the before/after split view.
 >
 > Qwen-Image-Edit-2511 runs in its own venv (`engines/venv_qwen`: diffusers 0.43
 > `QwenImageEditPlusPipeline` + bitsandbytes); its weights are public under Apache-2.0
-> (≈58 GB on disk) — `python engines/setup_engines.py qwen`.
+> (≈58 GB on disk) — `python engines/setup_engines.py qwen` (this also fetches the public
+> **Multiple Angles LoRA**, 295 MB, into `engines/apps/qwen/loras/`).
 >
 > The same setup also fetches the public **Outpaint LoRA**
 > (`ausboss/Ideogram-4.6-Dev-Outpaint-LoRA`, 212 MB, into

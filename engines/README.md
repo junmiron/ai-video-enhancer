@@ -170,7 +170,25 @@ the helper scripts always run from the app's own `engines/helpers/`.)
   Measured RTX 5090 (NF4, 1024x768 photo -> 1024x768, 40 steps, true_cfg_scale 4.0, seed 0):
   ~28.6 s load (warm disk; ~99 s cold) + 128.5 s sampling (~2.8 s/step, true CFG = 2 transformer
   passes per step + VAE), 166 s whole image job, peak VRAM 18,255 MiB. Output is clean and
-  follows the prompt (lake photo -> orange sunset sky, composition kept).
+  follows the prompt (lake photo -> orange sunset sky, composition kept). Also needs `peft` in
+  `engines/venv_qwen` (diffusers' `load_lora_weights()` raises "PEFT backend is required" without it).
+  **Multiple Angles LoRA** (fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA, Apache-2.0, 295 MB, rank
+  16, `apps/qwen/loras/qwen-image-edit-2511-multiple-angles-lora.safetensors`, diffusers/PEFT keys
+  `transformer.transformer_blocks…`): camera-view control, selected with
+  `ai_edit_model = "qwen_angles"` in the same group. Its prompt format is fixed —
+  `<sks> <azimuth> <elevation> <distance>` (8 azimuths x 4 elevations x 3 distances = 96 poses; the
+  card: "use the exact prompt format, <sks> is essential") — so the UI composes it from the
+  Azimuth / Elevation / Distance combos and shows the exact string; LoRA strength 0.8-1.0 (default
+  0.9). Helper flags `--lora <file> --lora-strength <f>` -> after the pipeline is built (before
+  offload) `pipe.load_lora_weights(path, adapter_name="adapter")` +
+  `pipe.set_adapters(["adapter"], adapter_weights=[f])` (PEFT LoRA on the 4-bit transformer; exit
+  code 3 on failure). install_qwen downloads the LoRA with `hf_hub_download`.
+  Measured (RTX 5090, img32 3D render 1024x768, `<sks> right side view high-angle shot medium
+  shot`, 40 steps, strength 0.9, seed 0): LoRA attach 0.9 s, sampling 122 s (~3.05 s/step),
+  helper 274 s (load 124.6 s), whole image job 284 s, peak VRAM 18,255 MiB, same greedy result on
+  a repeat run (mean |diff| 39.13, 85.7% pixels changed). The first LoRA load on a fresh
+  download can take minutes (disk scan); warm runs are instant. Note: `peft` must be in
+  `engines/venv_qwen` (diffusers raises "PEFT backend is required for load_lora_weights()").
 - **DeFormer** (facebook/DeFormer, `deformer` 1.0.0 from GitHub @ `4799017`) is an
   alternative separator for the same audio modes: 12 instrument stems
   (drums, bass, vocals, piano, ac_guitar, e_guitar, wind, pitched_perc, keys,

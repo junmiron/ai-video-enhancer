@@ -113,8 +113,12 @@ class PipelineConfig:
     ideogram_steps: int = 12  # shared AI-edit Steps (Ideogram 12, Qwen-Image-Edit 40)
     ideogram_seed: int = 0
     ideogram_snapback: bool = True
-    ai_edit_model: str = "ideogram"  # "ideogram" | "qwen" (AI image edit engine, Image tab)
+    ai_edit_model: str = "ideogram"  # "ideogram" | "qwen" | "qwen_angles" (AI image edit engine, Image tab)
     qwen_edit_guidance: float = 4.0  # Qwen-Image-Edit true_cfg_scale
+    qwen_edit_angles_azimuth: str = "front view"  # Multiple Angles LoRA: azimuth descriptor
+    qwen_edit_angles_elevation: str = "eye-level shot"
+    qwen_edit_angles_distance: str = "medium shot"
+    qwen_edit_angles_strength: float = 0.9  # Multiple Angles LoRA strength (0.8-1.0)
 
     # Artifact QA / restore (M4) — design.md §4.4 user controls
     qa_enabled: bool = True
@@ -231,6 +235,12 @@ class PipelineConfig:
             ai_edit_model=str(getattr(s, "ai_edit_model", "ideogram") or "ideogram"),
             qwen_edit_guidance=float(
                 4.0 if getattr(s, "qwen_edit_guidance", 4.0) is None else s.qwen_edit_guidance
+            ),
+            qwen_edit_angles_azimuth=str(getattr(s, "qwen_edit_angles_azimuth", "front view") or "front view"),
+            qwen_edit_angles_elevation=str(getattr(s, "qwen_edit_angles_elevation", "eye-level shot") or "eye-level shot"),
+            qwen_edit_angles_distance=str(getattr(s, "qwen_edit_angles_distance", "medium shot") or "medium shot"),
+            qwen_edit_angles_strength=float(
+                0.9 if getattr(s, "qwen_edit_angles_strength", 0.9) is None else s.qwen_edit_angles_strength
             ),
             optimized_flow=bool(getattr(s, "optimized_flow", False)),
             preclean_enabled=bool(getattr(s, "preclean_enabled", False)),
@@ -458,6 +468,8 @@ class PipelineConfig:
         # image-only Ideogram 4.6 edit: never affects the video pipeline's chunks
         "ideogram_enabled", "ideogram_prompt", "ideogram_variant", "ideogram_steps", "ideogram_seed",
         "ideogram_snapback", "ai_edit_model", "qwen_edit_guidance",
+        "qwen_edit_angles_azimuth", "qwen_edit_angles_elevation", "qwen_edit_angles_distance",
+        "qwen_edit_angles_strength",
         "deflicker_enabled", "deflicker_size", "grain_enabled", "grain_strength",
         "depth_enabled", "depth_model", "depth_output", "depth_quality",
         "depth_window", "depth_post_upscale",

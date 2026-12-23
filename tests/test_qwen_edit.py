@@ -100,9 +100,13 @@ def test_helper_defaults_and_args():
     h = _load_helper()
     a = h._parse_args(["--in", "a.png", "--out", "b.png", "--prompt", "p", "--weights-dir", "W"])
     assert a.steps == 40 and a.guidance == 4.0 and a.quant == "nf4" and a.seed == 0
+    assert a.lora == "" and a.lora_strength == 1.0
     a2 = h._parse_args(["--in", "a.png", "--out", "b.png", "--prompt", "p", "--weights-dir", "W",
                         "--steps", "20", "--guidance", "2.5", "--quant", "bf16", "--seed", "9"])
     assert a2.steps == 20 and a2.guidance == 2.5 and a2.quant == "bf16" and a2.seed == 9
+    a3 = h._parse_args(["--in", "a.png", "--out", "b.png", "--prompt", "<sks> x", "--weights-dir", "W",
+                        "--lora", "L.safetensors", "--lora-strength", "0.9"])
+    assert a3.lora == "L.safetensors" and a3.lora_strength == 0.9
 
 
 def test_helper_quant_config_keeps_critical_layers_in_bf16(monkeypatch):
@@ -169,6 +173,152 @@ def test_qwen_edit_validates_and_runs_the_helper(monkeypatch, tmp_path):
     monkeypatch.setattr(qe, "_run_helper", lambda *a, **k: (5, ["ERROR ERROR boom", "ERROR Qwen failed"]))
     with pytest.raises(RuntimeError, match="Qwen-Image-Edit failed \\(rc=5\\)"):
         qe.qwen_edit(frame, "make it blue")
+
+
+# -- Multiple Angles LoRA (fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA) -----------------------
+
+
+def test_qwen_angles_tokens_and_prompt():
+    assert len(qe.QWEN_ANGLES_AZIMUTHS) == 8 and len(qe.QWEN_ANGLES_ELEVATIONS) == 4
+    assert len(qe.QWEN_ANGLES_DISTANCES) == 3  # 96 poses
+    assert qe.QWEN_ANGLES_TRIGGER == "<sks>" and qe.QWEN_ANGLES_STRENGTH == 0.9
+    assert qe.qwen_angles_prompt() == "<sks> front view eye-level shot medium shot"
+    assert qe.qwen_angles_prompt("right side view", "high-angle shot", "close-up") == \
+        "<sks> right side view high-angle shot close-up"
+    assert qe.qwen_angles_prompt("front-left quarter view", "low-angle shot", "wide shot") == \
+        "<sks> front-left quarter view low-angle shot wide shot"
+    with pytest.raises(ValueError, match="azimuth"):
+        qe.qwen_angles_prompt("sideways", "eye-level shot", "medium shot")
+    with pytest.raises(ValueError, match="elevation"):
+        qe.qwen_angles_prompt("front view", "up", "medium shot")
+    with pytest.raises(ValueError, match="distance"):
+        qe.qwen_angles_prompt("front view", "eye-level shot", "far")
+    assert qe.qwen_angles_lora().name == "qwen-image-edit-2511-multiple-angles-lora.safetensors"
+    assert "setup_engines.py qwen" in qe.qwen_angles_hint() and "Multiple-Angles-LoRA" in qe.qwen_angles_hint()
+
+
+def test_qwen_angles_lora_is_passed_to_the_helper(monkeypatch, tmp_path):
+    monkeypatch.setenv("AIVE_ENGINES_DIR", str(tmp_path / "engines"))
+    frame = np.full((64, 96, 3), 100, dtype=np.uint8)
+    # LoRA file missing (engine present) -> clear hint
+    monkeypatch.setattr(qe, "qwen_edit_installed", lambda: True)
+    lora = qe.qwen_angles_lora()
+    with pytest.raises(RuntimeError, match="Multiple Angles"):
+        qe.qwen_edit(frame, "<sks> front view eye-level shot medium shot", lora=lora, lora_strength=0.9)
+    lora.parent.mkdir(parents=True, exist_ok=True)
+    lora.write_bytes(b"lora")
+
+    seen = {}
+
+    def fake_run(cmd, control=None, timeout=None, what="", engine="", tag=""):
+        seen["cmd"] = cmd
+        from PIL import Image
+
+        Image.fromarray(frame.copy()).save(cmd[cmd.index("--out") + 1])
+        return 0, ["PROGRESS 1.0000 done"]
+
+    monkeypatch.setattr(qe, "_run_helper", fake_run)
+    out = qe.qwen_edit(frame, "<sks> right side view low-angle shot wide shot", steps=40, seed=2,
+                       guidance=4.0, lora=lora, lora_strength=0.8)
+    assert out.shape == frame.shape
+    cmd = seen["cmd"]
+    assert cmd[cmd.index("--lora") + 1] == str(lora)
+    assert cmd[cmd.index("--lora-strength") + 1] == "0.8"
+    assert cmd[cmd.index("--prompt") + 1] == "<sks> right side view low-angle shot wide shot"
+    # without a LoRA the flags are absent (plain Qwen edit)
+    qe.qwen_edit(frame, "make it blue")
+    assert "--lora" not in seen["cmd"] and "--lora-strength" not in seen["cmd"]
+    # command builder alone
+    d = qe.build_qwen_edit_command(tmp_path / "a.png", tmp_path / "b.png", "p", lora=lora, lora_strength=0.85)
+    assert d[d.index("--lora") + 1] == str(lora) and d[d.index("--lora-strength") + 1] == "0.85"
+
+
+def test_qwen_angles_settings_and_pipeline(monkeypatch, tmp_path):
+    from PIL import Image
+    from aive.config import DEFAULTS, Settings
+    from aive.core.image_pipeline import run_image_pipeline
+
+    assert DEFAULTS["ai_edit_model"] == "ideogram"
+    assert DEFAULTS["qwen_edit_angles_azimuth"] == "front view"
+    assert DEFAULTS["qwen_edit_angles_elevation"] == "eye-level shot"
+    assert DEFAULTS["qwen_edit_angles_distance"] == "medium shot"
+    assert DEFAULTS["qwen_edit_angles_strength"] == 0.9
+    s = Settings(ideogram_enabled=True, ai_edit_model="qwen_angles", ideogram_steps=40,
+                 qwen_edit_angles_azimuth="back-right quarter view", qwen_edit_angles_elevation="high-angle shot",
+                 qwen_edit_angles_distance="close-up", qwen_edit_angles_strength=0.75, image_output_format="png")
+    pc = PipelineConfig.from_settings(s)
+    assert pc.ai_edit_model == "qwen_angles" and pc.qwen_edit_angles_azimuth == "back-right quarter view"
+    assert pc.qwen_edit_angles_elevation == "high-angle shot" and pc.qwen_edit_angles_distance == "close-up"
+    assert pc.qwen_edit_angles_strength == 0.75
+    assert pc.content_fingerprint() == PipelineConfig().content_fingerprint()  # image-only: not in the video hash
+    assert PipelineConfig.from_settings(Settings(qwen_edit_angles_strength=0.0)).qwen_edit_angles_strength == 0.0
+
+    src = tmp_path / "in.png"
+    Image.fromarray(np.full((64, 96, 3), 90, dtype=np.uint8)).save(src)
+    calls = {}
+
+    def fake_qwen(frame, prompt, **kw):
+        calls.update(prompt=prompt, **kw)
+        return np.full_like(frame, 180)
+
+    monkeypatch.setattr(qe, "qwen_edit", fake_qwen)
+    out = tmp_path / "angles.png"
+    events: list = []
+    run_image_pipeline("t", src, out, PipelineConfig.from_settings(s),
+                       emit=lambda ev: events.append(getattr(ev, "stage", "")))
+    assert calls["prompt"] == "<sks> back-right quarter view high-angle shot close-up"
+    assert calls["lora"] == qe.qwen_angles_lora() and calls["lora_strength"] == 0.75
+    assert calls["steps"] == 40 and calls["guidance"] == 4.0
+    assert any(e == "qwen_edit" for e in events)
+    with Image.open(out) as im:
+        assert im.size == (96, 64)
+
+
+def test_ui_qwen_angles_controls(qapp):
+    from aive.config import Settings
+    from aive.ui.pages.settings_page import SettingsPage
+
+    sp = SettingsPage(scroll=False)
+    models = [sp.ai_edit_model_combo.itemData(i) for i in range(sp.ai_edit_model_combo.count())]
+    sp.load(Settings(ideogram_enabled=True))
+    sp.ai_edit_model_combo.setCurrentIndex(models.index("qwen_angles"))
+    assert sp.ai_edit_model_combo.currentData() == "qwen_angles"
+    # prompt is composed, not typed; variant/snapback are Ideogram-only; guidance is Qwen
+    assert not sp.ideogram_prompt_edit.isEnabled() and not sp.ideogram_variant_combo.isEnabled()
+    assert not sp.ideogram_snapback_cb.isEnabled() and sp.qwen_guidance_spin.isEnabled()
+    assert sp.ideogram_steps_spin.value() == 40
+    for w in (sp.qwen_azimuth_combo, sp.qwen_elevation_combo, sp.qwen_distance_combo,
+              sp.qwen_angles_strength_spin):
+        assert w.isEnabled()
+    assert [sp.qwen_azimuth_combo.itemData(i) for i in range(sp.qwen_azimuth_combo.count())] == list(qe.QWEN_ANGLES_AZIMUTHS)
+    assert sp.qwen_elevation_combo.currentData() == "eye-level shot"
+    assert sp.qwen_distance_combo.currentData() == "medium shot"
+    assert sp.qwen_angles_preview_lbl.text() == "Prompt: <sks> front view eye-level shot medium shot"
+
+    sp.qwen_azimuth_combo.setCurrentIndex(sp.qwen_azimuth_combo.findData("right side view"))
+    sp.qwen_elevation_combo.setCurrentIndex(sp.qwen_elevation_combo.findData("low-angle shot"))
+    sp.qwen_distance_combo.setCurrentIndex(sp.qwen_distance_combo.findData("wide shot"))
+    sp.qwen_angles_strength_spin.setValue(0.8)
+    assert sp.qwen_angles_preview_lbl.text() == "Prompt: <sks> right side view low-angle shot wide shot"
+    d = sp.collect()
+    assert d["ai_edit_model"] == "qwen_angles" and d["qwen_edit_angles_azimuth"] == "right side view"
+    assert d["qwen_edit_angles_elevation"] == "low-angle shot" and d["qwen_edit_angles_distance"] == "wide shot"
+    assert d["qwen_edit_angles_strength"] == 0.8
+
+    # switching back to plain Qwen: the angle controls grey out again, prompt editable
+    sp.ai_edit_model_combo.setCurrentIndex(models.index("qwen"))
+    assert not sp.qwen_azimuth_combo.isEnabled() and not sp.qwen_angles_strength_spin.isEnabled()
+    assert sp.ideogram_prompt_edit.isEnabled() and sp.qwen_angles_preview_lbl.text() == ""
+
+    sp.load(Settings(ideogram_enabled=True, ai_edit_model="qwen_angles", qwen_edit_angles_azimuth="back view",
+                     qwen_edit_angles_elevation="elevated shot", qwen_edit_angles_distance="close-up",
+                     qwen_edit_angles_strength=0.0))
+    assert sp.qwen_azimuth_combo.currentData() == "back view"
+    assert sp.qwen_elevation_combo.currentData() == "elevated shot"
+    assert sp.qwen_distance_combo.currentData() == "close-up"
+    assert sp.qwen_angles_strength_spin.value() == 0.0
+    assert sp.qwen_angles_preview_lbl.text() == "Prompt: <sks> back view elevated shot close-up"
+    sp.deleteLater()
 
 
 # -- image pipeline dispatch -------------------------------------------------------------------
@@ -248,7 +398,7 @@ def test_ui_ai_edit_model_selector(qapp):
     assert GROUP_IDEOGRAM in sp.group_titles()
     assert sp.minimumSizeHint().width() < 1000
     models = [sp.ai_edit_model_combo.itemData(i) for i in range(sp.ai_edit_model_combo.count())]
-    assert models == ["ideogram", "qwen"]
+    assert models == ["ideogram", "qwen", "qwen_angles"]
 
     sp.load(Settings())
     assert sp.ai_edit_model_combo.currentData() == "ideogram" and sp.ideogram_steps_spin.value() == 12

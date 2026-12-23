@@ -39,6 +39,52 @@ QWEN_EDIT_MAX_PROMPT = 2048
 
 LICENSE_NOTE = "Apache-2.0 (Qwen-Image-Edit-2511)"
 
+# -- fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA (camera-view control) ----------------------------
+#: 96 camera poses = 8 azimuths x 4 elevations x 3 distances; prompt format is fixed:
+#: "<sks> <azimuth> <elevation> <distance>" (the card: "use the exact prompt format, <sks> is essential")
+QWEN_ANGLES_HF = "fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA"
+QWEN_ANGLES_LORA = "qwen-image-edit-2511-multiple-angles-lora.safetensors"  # 295 MB, rank 16, BF16
+QWEN_ANGLES_TRIGGER = "<sks>"
+QWEN_ANGLES_STRENGTH = 0.9  # the card: 0.8-1.0, start with 0.9
+QWEN_ANGLES_AZIMUTHS = (
+    "front view", "front-right quarter view", "right side view", "back-right quarter view",
+    "back view", "back-left quarter view", "left side view", "front-left quarter view",
+)
+QWEN_ANGLES_ELEVATIONS = ("low-angle shot", "eye-level shot", "elevated shot", "high-angle shot")
+QWEN_ANGLES_DISTANCES = ("close-up", "medium shot", "wide shot")
+
+
+def qwen_angles_lora() -> Path:
+    """Path of the Multiple Angles LoRA (``<engines>/apps/qwen/loras``)."""
+    return engine_app_dir("qwen") / "loras" / QWEN_ANGLES_LORA
+
+
+def qwen_angles_installed() -> bool:
+    """True when the qwen engine and the Multiple Angles LoRA file are in place."""
+    return qwen_edit_installed() and qwen_angles_lora().is_file()
+
+
+def qwen_angles_hint() -> str:
+    return (
+        f"Qwen-Image-Edit-2511 Multiple Angles needs the LoRA ({QWEN_ANGLES_LORA}, from "
+        f"https://huggingface.co/{QWEN_ANGLES_HF}). Run: python engines/setup_engines.py qwen"
+    )
+
+
+def qwen_angles_prompt(azimuth: str = "front view", elevation: str = "eye-level shot",
+                       distance: str = "medium shot") -> str:
+    """The LoRA's fixed prompt: ``<sks> <azimuth> <elevation> <distance>`` (ordered descriptors)."""
+    a = str(azimuth or "").strip()
+    e = str(elevation or "").strip()
+    d = str(distance or "").strip()
+    if a not in QWEN_ANGLES_AZIMUTHS:
+        raise ValueError(f"Unknown azimuth {azimuth!r} (known: {', '.join(QWEN_ANGLES_AZIMUTHS)}).")
+    if e not in QWEN_ANGLES_ELEVATIONS:
+        raise ValueError(f"Unknown elevation {elevation!r} (known: {', '.join(QWEN_ANGLES_ELEVATIONS)}).")
+    if d not in QWEN_ANGLES_DISTANCES:
+        raise ValueError(f"Unknown distance {distance!r} (known: {', '.join(QWEN_ANGLES_DISTANCES)}).")
+    return f"{QWEN_ANGLES_TRIGGER} {a} {e} {d}"
+
 
 def qwen_edit_weights_dir() -> Path:
     """Local weights folder (``<engines>/apps/qwen/weights``, diffusers layout)."""
@@ -82,9 +128,11 @@ def build_qwen_edit_command(
     guidance: float = QWEN_EDIT_GUIDANCE,
     quant: str = QWEN_EDIT_QUANT,
     device: str = "cuda",
+    lora: Path | None = None,
+    lora_strength: float = QWEN_ANGLES_STRENGTH,
 ) -> list[str]:
     """Command line for engines/helpers/engine_qwen_edit.py (separate for unit tests)."""
-    return [
+    cmd = [
         str(engine_python("qwen")), "-u", str(_helper("engine_qwen_edit.py")),
         "--in", str(src), "--out", str(out),
         "--prompt", prompt,
@@ -95,6 +143,9 @@ def build_qwen_edit_command(
         "--quant", quant if quant in QWEN_EDIT_QUANTS else QWEN_EDIT_QUANT,
         "--device", device,
     ]
+    if lora is not None:
+        cmd += ["--lora", str(lora), "--lora-strength", f"{float(lora_strength):g}"]
+    return cmd
 
 
 def validate_qwen_edit_settings(prompt: str, steps: int, guidance: float) -> None:
@@ -122,11 +173,14 @@ def qwen_edit(
     device: str = "cuda",
     control=None,
     timeout: float = QWEN_EDIT_TIMEOUT_S,
+    lora: Path | None = None,
+    lora_strength: float = QWEN_ANGLES_STRENGTH,
 ) -> np.ndarray:
     """Edit one RGB uint8 frame with Qwen-Image-Edit-2511; returns RGB uint8 at the same size.
 
-    ``control`` (ControlToken): a cancel request kills the helper process tree and raises
-    PipelineCancelled (the engine is a separate process).
+    ``lora`` / ``lora_strength``: optional LoRA safetensors attached to the transformer (the
+    Multiple Angles LoRA: 0.8-1.0, default 0.9).  ``control`` (ControlToken): a cancel request
+    kills the helper process tree and raises PipelineCancelled (the engine is a separate process).
     """
     import cv2
     from PIL import Image
@@ -134,6 +188,8 @@ def qwen_edit(
     validate_qwen_edit_settings(prompt, steps, guidance)
     if not qwen_edit_installed():
         raise RuntimeError(qwen_edit_hint())
+    if lora is not None and not Path(lora).is_file():
+        raise RuntimeError(qwen_angles_hint())
 
     h, w = frame.shape[:2]
     work = Path(tempfile.mkdtemp(prefix="aive_qwen_edit_"))
@@ -143,10 +199,13 @@ def qwen_edit(
         Image.fromarray(np.ascontiguousarray(frame)).save(src)
         cmd = build_qwen_edit_command(
             src, out, prompt, steps=steps, seed=seed, guidance=guidance, quant=quant, device=device,
+            lora=lora, lora_strength=lora_strength,
         )
         log.info(
-            "Qwen-Image-Edit-2511 (%s, %d steps, seed %d, guidance %g): %s",
-            quant, int(steps), int(seed), float(guidance), str(prompt)[:160],
+            "Qwen-Image-Edit-2511 (%s, %d steps, seed %d, guidance %g%s): %s",
+            quant, int(steps), int(seed), float(guidance),
+            f", LoRA {Path(lora).name} @{float(lora_strength):g}" if lora is not None else "",
+            str(prompt)[:160],
         )
         t0 = time.time()
         rc, lines = _run_helper(cmd, control=control, timeout=timeout,
