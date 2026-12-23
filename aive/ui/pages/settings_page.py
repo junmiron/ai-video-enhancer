@@ -65,6 +65,7 @@ GROUP_DEPTH = "Depth map & 2D-to-3D Stereoscopy"
 GROUP_OUTPUT = "Output"
 GROUP_IMAGE_OUTPUT = "Image output"
 GROUP_IDEOGRAM = "Ideogram 4.6 AI edit"
+GROUP_LTX = "LTX-2.5 video upscale (Refine Details IC-LoRA)"
 GROUP_AUDIO = "Audio enhancement (denoise / 48 kHz / loudness / Demucs + AudioSR)"
 GROUP_ADVANCED = "Advanced"
 GROUP_BACKEND = "Hardware Acceleration & Inference Backend"
@@ -200,6 +201,73 @@ class SettingsPage(QWidget):
             self.scale_pass2_combo.addItem("1× (detail only)" if s == 1 else f"{s}×", s)
         row3.addWidget(self.scale_pass2_combo)
         gl.addLayout(row3)
+        lay.addWidget(g)
+
+        # -- LTX-2.5 video upscale (Refine Details IC-LoRA) ----------------------
+        g, gl = _group(GROUP_LTX)
+        ltx_r1 = QHBoxLayout()
+        self.ltx_mode_lbl = QLabel("Mode:")
+        ltx_r1.addWidget(self.ltx_mode_lbl)
+        self.ltx_mode_combo = _tight(QComboBox(), 20)
+        self.ltx_mode_combo.addItem("Refine details (recommended)", "refine")
+        self.ltx_mode_combo.addItem("Pixel upscaler (creative)", "pixel")
+        self.ltx_mode_combo.setToolTip(
+            "For the LTX-2.5 upscale model 'ltx25_x2' (video only).\n"
+            "Refine details = the Refine Details IC-LoRA: the source is Lanczos-resized, then fine "
+            "texture / edges / grain are rebuilt in overlapping 1024x576 tiles fused at every step — "
+            "framing, exposure and colour stay.\n"
+            "Pixel upscaler = the Pixel Spatial Upscaler IC-LoRA: a creative re-render that invents "
+            "detail (hallucinates objects, faces, text); artistic use only."
+        )
+        ltx_r1.addWidget(self.ltx_mode_combo, 1)
+        self.ltx_gentle_cb = QCheckBox("Gentle (3 steps, from the source)")
+        self.ltx_gentle_cb.setChecked(True)
+        self.ltx_gentle_cb.setToolTip(
+            "Refine details only: start from the Lanczos source latents and run 3 steps — the result stays "
+            "closest to the source. Untick to rebuild detail from noise in 8 steps (the official ComfyUI graph)."
+        )
+        ltx_r1.addWidget(self.ltx_gentle_cb)
+        ltx_r1.addStretch(1)
+        gl.addLayout(ltx_r1)
+
+        ltx_r2 = QHBoxLayout()
+        self.ltx_prompt_lbl = QLabel("Style prompt:")
+        ltx_r2.addWidget(self.ltx_prompt_lbl)
+        self.ltx_prompt_edit = QLineEdit()
+        self.ltx_prompt_edit.setPlaceholderText(
+            "look only: sharpness, texture, grain, light — never name objects; empty = WanGP default"
+        )
+        self.ltx_prompt_edit.setToolTip(
+            "Describe rendering only (sharpness, texture, film grain, light). Every tile receives the whole "
+            "prompt, so naming objects can paint them into unrelated parts of the frame. Empty = WanGP's "
+            "default style prompt."
+        )
+        ltx_r2.addWidget(self.ltx_prompt_edit, 1)
+        gl.addLayout(ltx_r2)
+
+        ltx_r3 = QHBoxLayout()
+        self.ltx_window_lbl = QLabel("Window (frames):")
+        ltx_r3.addWidget(self.ltx_window_lbl)
+        self.ltx_window_spin = QSpinBox()
+        self.ltx_window_spin.setRange(49, 121)
+        self.ltx_window_spin.setSingleStep(8)
+        self.ltx_window_spin.setValue(97)
+        self.ltx_window_spin.setToolTip(
+            "Refiner temporal window in frames (49..121, step 8; 97 matches the Refine Details training clips)."
+        )
+        ltx_r3.addWidget(self.ltx_window_spin)
+        self.ltx_tiles_lbl = QLabel("Tiles per call:")
+        ltx_r3.addWidget(self.ltx_tiles_lbl)
+        self.ltx_tiles_spin = QSpinBox()
+        self.ltx_tiles_spin.setRange(0, 16)
+        self.ltx_tiles_spin.setValue(0)
+        self.ltx_tiles_spin.setToolTip(
+            "Tiles per model call: 0 = auto (up to a quarter of free VRAM, max 2 GB); lower caps VRAM, "
+            "the result is identical, only speed changes."
+        )
+        ltx_r3.addWidget(self.ltx_tiles_spin)
+        ltx_r3.addStretch(1)
+        gl.addLayout(ltx_r3)
         lay.addWidget(g)
 
         # -- SDXL HiRes Fix (tiled img2img detail pass) ------------------------
@@ -1004,7 +1072,7 @@ class SettingsPage(QWidget):
             self.audio_mode_combo, self.audio_denoise_combo,
             self.audio_sr_model_combo, self.audio_sr_steps_combo, self.audio_separator_combo,
             self.audio_overtone_variant_combo, self.audio_overtone_steps_combo,
-            self.ideogram_variant_combo,
+            self.ideogram_variant_combo, self.ltx_mode_combo,
         ):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
         for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin,
@@ -1012,14 +1080,15 @@ class SettingsPage(QWidget):
                   self.sdxl_seed_spin, self.ws_outpaint_seed_spin, self.preclean_strength_spin,
                   self.lanczos_blend_spin, self.deflicker_size_spin, self.grain_strength_spin,
                   self.face_smooth_spin, self.face_anchor_spin, self.face_preclean_spin,
-                  self.image_quality_spin, self.ideogram_steps_spin, self.ideogram_seed_spin):
+                  self.image_quality_spin, self.ideogram_steps_spin, self.ideogram_seed_spin,
+                  self.ltx_window_spin, self.ltx_tiles_spin):
             w.valueChanged.connect(self._on_change)
         for w in (
             self.sr_cb, self.sr_pass2_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
             self.ws_cb, self.depth_cb, self.stereo_cb, self.audio_cb, self.scene_cb, self.keep_cb,
             self.face_cb, self.hdr_cb, self.audio_enh_cb,
             self.opt_flow_cb, self.preclean_cb, self.deflicker_cb, self.grain_cb, self.face_temporal_cb,
-            self.sdxl_hires_cb, self.ideogram_cb, self.ideogram_snapback_cb,
+            self.sdxl_hires_cb, self.ideogram_cb, self.ideogram_snapback_cb, self.ltx_gentle_cb,
         ):
             w.toggled.connect(self._on_change)
         for rb in (self.mode_auto, self.mode_detect, self.mode_manual):
@@ -1036,6 +1105,7 @@ class SettingsPage(QWidget):
         self.audio_browse_btn.clicked.connect(self._browse_audio_source)
         self.ws_outpaint_prompt_edit.textChanged.connect(lambda _t: self._on_change())
         self.ideogram_prompt_edit.textChanged.connect(lambda _t: self._on_change())
+        self.ltx_prompt_edit.textChanged.connect(lambda _t: self._on_change())
         self.sdxl_prompt_edit.textChanged.connect(lambda _t: self._on_change())
         self.opt_flow_cb.toggled.connect(self._on_opt_flow_toggled)
         self.sdxl_negative_edit.textChanged.connect(lambda _t: self._on_change())
@@ -1043,8 +1113,9 @@ class SettingsPage(QWidget):
         self._groups: dict[str, QGroupBox] = {gb.title(): gb for gb in body.findChildren(QGroupBox)}
         if groups is not None:
             self.set_visible_groups(groups)
-        self._sync_audio_state()
-        self._sync_ideogram_state()
+            self._sync_audio_state()
+            self._sync_ideogram_state()
+            self._sync_ltx_state()
 
     # -- embedded-page helpers -------------------------------------------------
 
@@ -1354,6 +1425,13 @@ class SettingsPage(QWidget):
             self.ideogram_steps_spin.setValue(int(getattr(s, "ideogram_steps", 12) or 12))
             self.ideogram_seed_spin.setValue(int(getattr(s, "ideogram_seed", 0) or 0))
             self.ideogram_snapback_cb.setChecked(bool(getattr(s, "ideogram_snapback", True)))
+            self._set_combo_by_data(self.ltx_mode_combo, getattr(s, "ltx_upscale_mode", "refine"))
+            _ltx_prompt = str(getattr(s, "ltx_refine_prompt", "") or "")
+            if self.ltx_prompt_edit.text() != _ltx_prompt:
+                self.ltx_prompt_edit.setText(_ltx_prompt)
+            self.ltx_gentle_cb.setChecked(bool(getattr(s, "ltx_refine_gentle", True)))
+            self.ltx_window_spin.setValue(int(getattr(s, "ltx_refine_window", 97) or 97))
+            self.ltx_tiles_spin.setValue(int(getattr(s, "ltx_refine_tiles", 0) or 0))
             self.audio_enh_cb.setChecked(bool(getattr(s, "audio_enhance_enabled", False)))
             self._set_combo_by_data(self.audio_mode_combo, getattr(s, "audio_enhance_mode", "denoise"))
             self._set_combo_by_data(self.audio_denoise_combo, getattr(s, "audio_denoise", "rnnoise_sh"))
@@ -1377,6 +1455,7 @@ class SettingsPage(QWidget):
         self._sync_face_state()
         self._sync_audio_state()
         self._sync_ideogram_state()
+        self._sync_ltx_state()
         self._update_estimate()
 
     def collect(self) -> dict:
@@ -1401,6 +1480,11 @@ class SettingsPage(QWidget):
             "ideogram_steps": int(self.ideogram_steps_spin.value()),
             "ideogram_seed": int(self.ideogram_seed_spin.value()),
             "ideogram_snapback": bool(self.ideogram_snapback_cb.isChecked()),
+            "ltx_upscale_mode": self.ltx_mode_combo.currentData() or "refine",
+            "ltx_refine_prompt": self.ltx_prompt_edit.text().strip(),
+            "ltx_refine_gentle": bool(self.ltx_gentle_cb.isChecked()),
+            "ltx_refine_window": int(self.ltx_window_spin.value()),
+            "ltx_refine_tiles": int(self.ltx_tiles_spin.value()),
             "audio_output_format": self.audio_out_fmt_combo.currentData(),
             "audio_passthrough": bool(self.audio_cb.isChecked()),
             "hdr_enabled": bool(self.hdr_cb.isChecked()),
@@ -1561,6 +1645,13 @@ class SettingsPage(QWidget):
         for w in (self.face_temporal_cb, self.face_smooth_spin, self.face_anchor_spin, self.face_preclean_spin):
             w.setEnabled(on)
 
+    def _sync_ltx_state(self) -> None:
+        """Gentle / window / tiles only apply to the Refine Details mode."""
+        refine = (self.ltx_mode_combo.currentData() or "refine") == "refine"
+        for w in (self.ltx_gentle_cb, self.ltx_window_lbl, self.ltx_window_spin,
+                  self.ltx_tiles_lbl, self.ltx_tiles_spin):
+            w.setEnabled(refine)
+
     def _sync_ideogram_state(self) -> None:
         """The Ideogram 4.6 edit options only apply when the edit is enabled."""
         on = self.ideogram_cb.isChecked()
@@ -1576,6 +1667,7 @@ class SettingsPage(QWidget):
         self._sync_face_state()
         self._sync_audio_state()
         self._sync_ideogram_state()
+        self._sync_ltx_state()
         self._update_estimate()
         self.settings_changed.emit()
 

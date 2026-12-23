@@ -886,7 +886,7 @@
       "name": "ltx25_x2",
       "task": "sr",
       "kind": "engine_file",
-      "version": "LTX-2.5 x2 (WanGP, engines/venv_ltx)",
+      "version": "LTX-2.5 x2 Refine Details (WanGP, engines/venv_ltx)",
       "min_vram_gb": 24,
       "backends": {
         "tensorrt": false,
@@ -894,8 +894,8 @@
         "onnx": false
       },
       "license": "WanGP Community License 2.0; LTX-2 Community License (Lightricks)",
-      "recommended_for": "LTX-2.5 generative video upscale x2 through WanGP video post-processing",
-      "notes": "LTX-2.5 upscale via WanGP (deepbeepmeep/WanGP): each segment is upscaled as a video file; WanGP downloads the LTX-2.5 model files on first use. Runs in its own venv (engines/venv_ltx, Python 3.11 + CUDA 13 torch): install with 'python engines/setup_engines.py ltx'.",
+      "recommended_for": "LTX-2.5 Refine Details IC-LoRA x2 through WanGP video post-processing (tiled fusion, keeps the source; slow)",
+      "notes": "LTX-2.5 upscale via WanGP (deepbeepmeep/WanGP): the default 'Refine details' mode runs the Refine Details IC-LoRA (Lanczos-resize the source, then rebuild fine texture in overlapping 1024x576 tiles fused at every step; 'gentle' (on by default) = 3 steps from the source latents, untick for the 8-step from-noise rebuild). The 'Pixel upscaler' mode is a creative re-render that invents detail — do not use it for restoration. Each segment is upscaled as a video file; WanGP downloads the LTX-2.5 model files + the IC-LoRA on first use. Runs in its own venv (engines/venv_ltx, Python 3.11 + CUDA 13 torch): install with 'python engines/setup_engines.py ltx'.",
       "size_bytes": 0
     },
     {

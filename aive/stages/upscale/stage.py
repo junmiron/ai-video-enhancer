@@ -89,6 +89,13 @@ class UpscaleConfig:
     sdxl_tile: int = 1024
     sdxl_overlap: int = 128
     sdxl_seed: int = 42
+    # LTX-2.5 (WanGP) upscale: "refine" = Refine Details IC-LoRA (tiled fusion, keeps the source;
+    # the default), "pixel" = the creative Pixel Spatial Upscaler (re-renders, can hallucinate).
+    ltx_upscale_mode: str = "refine"
+    ltx_refine_prompt: str = ""  # style-only prompt; empty = WanGP's default style prompt
+    ltx_refine_gentle: bool = True  # start from the source latents, 3 steps
+    ltx_refine_window: int = 97  # refiner temporal window (frames; 49..121 step 8)
+    ltx_refine_tiles: int = 0  # tiles per model call (0 = auto from free VRAM)
 
 
 class SRRunner:
@@ -616,7 +623,15 @@ class UpscaleStage:
             from ...config import workspaces_dir
             import uuid
 
-            runner = EngineFileRunner(model_name, scale=native)
+            runner = EngineFileRunner(
+                model_name,
+                scale=native,
+                prompt=self.cfg.ltx_refine_prompt,
+                mode=self.cfg.ltx_upscale_mode,
+                gentle=self.cfg.ltx_refine_gentle,
+                refine_window=self.cfg.ltx_refine_window,
+                refine_tiles=self.cfg.ltx_refine_tiles,
+            )
             work = workspaces_dir() / "engine_ltx" / uuid.uuid4().hex[:8]
             try:
                 out = runner.run(iter(buf), cur_w, cur_h, work, expected=len(buf))

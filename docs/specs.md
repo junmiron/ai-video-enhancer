@@ -67,7 +67,7 @@ code folder and weights (all gitignored), and the app runs it as a child process
 | `vosr_x2` | VOSR 2.0 (cswry/VOSR, Apache-2.0) — "VisionNext" | `engines/venv_vosr` (py3.12, torch 2.10 cu128, diffusers 0.35.0) | x2 | ~7 GB (VOSR2 EMA + Qwen-Image VAE + DINOv2-L) |
 | `kandinsky_x2`, `kandinsky_x4` | Kandinsky-6-SR 2.0 (Kandinsky Lab, MIT) | `engines/venv_kandinsky` (py3.12, torch 2.10 cu128, diffusers >= 0.42) | x2 / x4 | ~17.5 GB (diffusers bundle) |
 | `kandinsky_imagesr_x2`, `kandinsky_imagesr_x4` | Kandinsky ImageSR 2.0 Flash (Kandinsky Lab, MIT) — one-step prompt-free image SR, applied per frame | same `engines/venv_kandinsky` (`kandinsky-image-sr` 1.2) | x2 / x4 | 4.26 GB (2B transformer + FLUX VAE) |
-| `ltx25_x2` | LTX-2.5 upscale via WanGP (WanGP / LTX-2 Community licences) | `engines/venv_ltx` (py3.11, torch 2.10 cu130, torchaudio) | x2 | downloaded by WanGP on first use |
+| `ltx25_x2` | LTX-2.5 Refine Details IC-LoRA upscale via WanGP (WanGP / LTX-2 Community licences) | `engines/venv_ltx` (py3.11, torch 2.10 cu130, torchaudio) | x2 | models downloaded by WanGP on first use; IC-LoRA via `setup_engines.py ltx` |
 | `sdxl_hires_x2`, `sdxl_hires_x4` | SDXL "HiRes Fix" detail pass (CreativeML OpenRAIL++-M) — Lanczos xN then tiled SDXL img2img at low denoise (Ultimate SD Upscale style), streaming per frame | `engines/venv_diffusion` (py3.12, torch 2.10 cu128, diffusers 0.35.2, transformers 4.57.6, accelerate) | x2 / x4 | 7 GB SDXL base 1.0 fp16 in `engines/apps/diffusion/sdxl-base` (`setup_engines.py diffusion`) |
 
 - **SDXL HiRes Fix** (`sdxl_hires_x2/x4`, `engine_stream.py --engine sdxl`): a detail /
@@ -99,8 +99,15 @@ code folder and weights (all gitignored), and the app runs it as a child process
   Kandinsky runs clips of 121 frames (1 + 8k alignment) with an 8-frame cross-fade.
 - **File-based engine** (LTX-2.5): a segment is written to a temporary lossless
   video, upscaled through WanGP's headless API
-  (`submit_media_postprocessing(..., spatial_upsampling="ltx25*2")`) and decoded
-  back; the frame count is resampled to the segment's expected count.
+  (`submit_media_postprocessing(src, spatial_upsampling="ltx25_refine*2", prompt=...)`) and
+  decoded back; the frame count is resampled to the segment's expected count. The default
+  **Refine Details IC-LoRA** method (`ltx_upscale_mode="refine"`) keeps the source; the
+  Pixel Spatial Upscaler (`"pixel"`) is a creative re-render that hallucinates. Settings
+  `ltx_upscale_mode`, `ltx_refine_prompt`, `ltx_refine_gentle`, `ltx_refine_window`,
+  `ltx_refine_tiles` (Settings → PipelineConfig → UpscaleConfig, content fields);
+  `EngineFileRunner(..., mode=, prompt=, gentle=, refine_window=, refine_tiles=)` builds the
+  helper command; the helper patches `wgp.server_config["spatial_upsamplers"]["ltx2"]` for the
+  refiner knobs and passes the style prompt as the task-level `prompt`.
 - **Engine models are not downloaded by the model chooser**; `download_model`
   raises with the exact `setup_engines.py <engine>` command when an engine is
   missing, and the model chooser dialog hides them.

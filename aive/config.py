@@ -89,6 +89,14 @@ class Settings:
     sdxl_tile: int = 1024
     sdxl_overlap: int = 128
     sdxl_seed: int = 42
+    # LTX-2.5 (WanGP) video upscale (model ltx25_x2): "refine" = Refine Details IC-LoRA (tiled
+    # fusion over the Lanczos-resized source; keeps framing/exposure/colour), "pixel" = the
+    # creative Pixel Spatial Upscaler (re-renders and can hallucinate).
+    ltx_upscale_mode: str = "refine"
+    ltx_refine_prompt: str = ""  # style-only prompt (sharpness/texture/grain/light); empty = WanGP default
+    ltx_refine_gentle: bool = True  # start from the source latents, 3 steps (closest to the source)
+    ltx_refine_window: int = 97  # refiner temporal window in frames (49..121, step 8)
+    ltx_refine_tiles: int = 0  # tiles per model call (0 = auto from free VRAM, max 16)
     # Ideogram 4.6 dev (ideogram-ai/Ideogram-4.6-dev) AI image edit — Image-tab jobs only; runs
     # BEFORE upscale/face. Weights are gated on Hugging Face (hf auth login) + non-commercial licence.
     ideogram_enabled: bool = False

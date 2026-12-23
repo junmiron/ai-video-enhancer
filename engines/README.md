@@ -59,10 +59,25 @@ the helper scripts always run from the app's own `engines/helpers/`.)
   same process handles every scene segment. Select the model in Settings →
   Upscale like any other SR model; if the engine is not installed the job fails
   with the exact setup command.
-* **File-based engine** (LTX-2.5) — each segment is written to a temporary
-  lossless video, upscaled by `helpers/engine_ltx.py` through WanGP's headless
-  API (`submit_media_postprocessing(..., spatial_upsampling="ltx25*2")`) and
-  decoded back; WanGP downloads the LTX-2.5 model files on first use.
+* **File-based engine** (LTX-2.5, model `ltx25_x2`) — each segment is written to a temporary
+  lossless video, upscaled by `helpers/engine_ltx.py` through WanGP's headless API
+  (`submit_media_postprocessing(src, spatial_upsampling=..., prompt=...)`) and decoded back.
+  **Default method is `ltx25_refine` = the Refine Details IC-LoRA**
+  (`ltx-2.5-22b-ic-lora-refine-details-1.0.safetensors`, 1.3 GB, WanGP lora_dir `ltx2`): the
+  source is Lanczos-resized and refined in overlapping 1024x576 tiles fused at every denoise
+  step, keeping framing / exposure / colour. `--gentle` (default) starts from the source
+  latents (3 steps, closest to the source); `--no-gentle` rebuilds detail from noise (8 steps,
+  the official ComfyUI Tiled Fusion graph). `--refine-window` (49..121 frames, default 97 =
+  the training clips) and `--refine-tiles` (0 = auto from free VRAM) are WanGP extension
+  config: the helper patches `wgp.server_config["spatial_upsamplers"]["ltx2"]` after
+  `session.ensure_ready()`. The prompt is the task-level `prompt=` override (WanGP's
+  `build_media_postprocessing_settings` defaults it to the literal "Media postprocessing" and
+  the refiner copies it into `refine_prompt`; empty prompt = WanGP's style-only default
+  `DEFAULT_REFINE_PROMPT`). **The other method, `ltx25` (Pixel Spatial Upscaler IC-LoRA), is a
+  creative re-render** (guide downscaled x2, ancestral sampling) that invents objects, faces
+  and text — that was the "all hallucinations" result; it is kept only as the opt-in
+  `ltx_upscale_mode="pixel"` setting. WanGP downloads the LTX-2.5 model files on first use;
+  `install_ltx` prefetches the In-Outpainting and Refine Details IC-LoRAs.
 * **Widescreen outpainting** (`helpers/engine_outpaint.py`, app mode `ltx_outpaint`) —
   uses the same WanGP install: the clip is the control video and
   `video_guide_outpainting_ratio` expands it to the target aspect with the

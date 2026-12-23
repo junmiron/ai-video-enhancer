@@ -388,9 +388,25 @@ class EngineStreamRunner:
 
 
 class EngineFileRunner:
-    """LTX-2.5 (WanGP) upscales a whole segment as a video file."""
+    """LTX-2.5 (WanGP) upscales a whole segment as a video file.
 
-    def __init__(self, model_name: str, scale: int | None = None, prompt: str = ""):
+    ``mode="refine"`` (default) runs the **Refine Details IC-LoRA** (tiled fusion over
+    Lanczos-resized source tiles; keeps framing / exposure / colour; ``gentle`` starts from
+    the source latents — 3 steps, closest to the source; not gentle rebuilds detail from
+    noise — 8 steps, the official ComfyUI graph). ``mode="pixel"`` is WanGP's Pixel Spatial
+    Upscaler: a *creative* re-render that invents detail (hallucinates) — opt-in only.
+    """
+
+    def __init__(
+        self,
+        model_name: str,
+        scale: int | None = None,
+        prompt: str = "",
+        mode: str = "refine",
+        gentle: bool = True,
+        refine_window: int = 97,
+        refine_tiles: int = 0,
+    ):
         spec = engine_spec(model_name)
         if spec.kind != "file":
             raise ValueError(f"{model_name} is not a file-based engine")
@@ -399,7 +415,11 @@ class EngineFileRunner:
         self.model_name = model_name
         self.engine = spec.engine
         self.scale = int(scale or spec.scale)
-        self.prompt = prompt
+        self.prompt = prompt or ""
+        self.mode = "pixel" if str(mode).strip().lower().startswith("pixel") else "refine"
+        self.gentle = bool(gentle)
+        self.refine_window = int(refine_window or 97)
+        self.refine_tiles = int(refine_tiles or 0)
 
     def run(
         self,
@@ -425,15 +445,23 @@ class EngineFileRunner:
             "--wangp", str(engine_app_dir(self.engine)),
             "--in", str(src),
             "--out", str(out),
-            "--method", "ltx25",
+            "--method", "ltx25" if self.mode == "pixel" else "ltx25_refine",
             "--scale", str(self.scale),
+            "--prompt", self.prompt,
             "--profile", "4",
             "--attention", "sdpa",
             "--seed", "-1",
         ]
-        if self.prompt:
-            cmd += ["--prompt", self.prompt]
-        log.info("Starting %s engine (WanGP LTX-2.5 x%d) on %dx%d", self.model_name, self.scale, width, height)
+        if self.mode != "pixel":
+            cmd += [
+                "--gentle" if self.gentle else "--no-gentle",
+                "--refine-window", str(self.refine_window),
+                "--refine-tiles", str(self.refine_tiles),
+            ]
+        label = "Pixel Spatial Upscaler (creative)" if self.mode == "pixel" else (
+            "Refine Details IC-LoRA, gentle" if self.gentle else "Refine Details IC-LoRA, 8-step"
+        )
+        log.info("Starting %s engine (WanGP LTX-2.5 %s x%d) on %dx%d", self.model_name, label, self.scale, width, height)
         proc = popen_hidden(cmd, cwd=str(engine_app_dir(self.engine)), env=_engine_env(self.engine),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
         errors: list[str] = []

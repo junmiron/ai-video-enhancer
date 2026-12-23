@@ -96,6 +96,14 @@ class PipelineConfig:
     sdxl_tile: int = 1024
     sdxl_overlap: int = 128
     sdxl_seed: int = 42
+    # LTX-2.5 (WanGP) video upscale (model ltx25_x2): "refine" = Refine Details IC-LoRA (tiled
+    # fusion over the Lanczos-resized source; keeps framing/exposure/colour), "pixel" = the
+    # creative Pixel Spatial Upscaler (re-renders and can hallucinate).
+    ltx_upscale_mode: str = "refine"
+    ltx_refine_prompt: str = ""  # style-only prompt (sharpness/texture/grain/light); empty = WanGP default
+    ltx_refine_gentle: bool = True  # start from the source latents, 3 steps (closest to the source)
+    ltx_refine_window: int = 97  # refiner temporal window in frames (49..121, step 8)
+    ltx_refine_tiles: int = 0  # tiles per model call (0 = auto from free VRAM, max 16)
     # Ideogram 4.6 AI image edit (Image-tab jobs only — the video pipeline ignores these)
     ideogram_enabled: bool = False
     ideogram_prompt: str = ""
@@ -202,6 +210,11 @@ class PipelineConfig:
             sdxl_tile=int(getattr(s, "sdxl_tile", 1024) or 1024),
             sdxl_overlap=int(getattr(s, "sdxl_overlap", 128) or 128),
             sdxl_seed=int(getattr(s, "sdxl_seed", 42) or 42),
+            ltx_upscale_mode=str(getattr(s, "ltx_upscale_mode", "refine") or "refine"),
+            ltx_refine_prompt=str(getattr(s, "ltx_refine_prompt", "") or ""),
+            ltx_refine_gentle=bool(getattr(s, "ltx_refine_gentle", True)),
+            ltx_refine_window=int(getattr(s, "ltx_refine_window", 97) or 97),
+            ltx_refine_tiles=int(getattr(s, "ltx_refine_tiles", 0) or 0),
             ideogram_enabled=bool(getattr(s, "ideogram_enabled", False)),
             ideogram_prompt=str(getattr(s, "ideogram_prompt", "") or ""),
             ideogram_variant=str(getattr(s, "ideogram_variant", "fp8") or "fp8"),
@@ -316,6 +329,11 @@ class PipelineConfig:
             sdxl_tile=self.sdxl_tile,
             sdxl_overlap=self.sdxl_overlap,
             sdxl_seed=self.sdxl_seed,
+            ltx_upscale_mode=self.ltx_upscale_mode,
+            ltx_refine_prompt=self.ltx_refine_prompt,
+            ltx_refine_gentle=self.ltx_refine_gentle,
+            ltx_refine_window=self.ltx_refine_window,
+            ltx_refine_tiles=self.ltx_refine_tiles,
         )
 
     def qa_config(self):

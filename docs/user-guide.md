@@ -342,9 +342,24 @@ the UI tooltips. Full audit with verification dates: [docs/licenses.md](licenses
 | VOSR 2.0 x2 ("VisionNext") | Apache-2.0 (cswry/VOSR) | own venv `engines/venv_vosr` | One-step DiT video SR x2 (Qwen-Image VAE + DINOv2 + tiled latent inference + wavelet colour fix). Install: `python engines/setup_engines.py vosr` (~7 GB). |
 | Kandinsky-6-SR x2 / x4 | MIT (Kandinsky Lab) | own venv `engines/venv_kandinsky` | KVAE + latent upscaler + 2-step DiT; clips of 121 frames with 8-frame cross-fade. Install: `python engines/setup_engines.py kandinsky` (~17.5 GB). |
 | Kandinsky ImageSR 2.0 Flash x2 / x4 | MIT (Kandinsky Lab) | same `engines/venv_kandinsky` | One-step, prompt-free image SR (2B, creativity 4, sliding 31×31 attention) applied per frame — fast detail enhancer, no temporal model. Same install command (+4.3 GB weights). |
-| LTX-2.5 x2 (WanGP) | WanGP / LTX-2 Community licences | own venv `engines/venv_ltx` | Generative upscale through WanGP video post-processing; models download on first use. Install: `python engines/setup_engines.py ltx`. |
+| LTX-2.5 x2 (WanGP) — Refine Details | WanGP / LTX-2 Community licences | own venv `engines/venv_ltx` | **Refine Details IC-LoRA** through WanGP video post-processing: keeps framing/colour, rebuilds fine texture in overlapping tiles (default *Gentle*: 3 steps from the source). Set *LTX-2.5 video upscale → Mode* to *Pixel upscaler* only for a creative re-render (it invents detail). Models download on first use; install: `python engines/setup_engines.py ltx`. |
 | SDXL HiRes Fix x2 / x4 | CreativeML OpenRAIL++-M (SDXL base 1.0) | own venv `engines/venv_diffusion` | Detail pass: Lanczos x2/x4 then tiled SDXL img2img at low denoise (Ultimate SD Upscale style) — adds crisp texture while keeping composition. Best as the last pass after a real upscaler. Install: `python engines/setup_engines.py diffusion` (~7 GB SDXL base fp16). |
 | SeedVR2-3B *(experimental)* | Apache-2.0 (ByteDance) | CUDA only | One-step diffusion video restoration transformer — runs temporal clips through a Video-VAE + NaDiT denoise with wavelet color-fix blending onto the input frames. Highest quality/detail but heavy (~14 GB weights across 4 files, ≥12 GiB free VRAM; slowest of the lineup). See [docs/seedvr2.md](seedvr2.md) for how it works and its status. |
+
+**LTX-2.5 upscale — how to use it without hallucinations.** The `LTX-2.5 x2 (WanGP)` model (`ltx25_x2`) runs
+one of two very different methods, chosen in *Advanced → LTX-2.5 video upscale → Mode*:
+
+- **Refine details (default)** — the *Refine Details IC-LoRA*: the clip is Lanczos-upscaled, then fine texture
+  and edges are rebuilt in overlapping 1024×576 tiles fused at every step; framing, exposure and colour stay
+  the same. *Gentle* (default, 3 steps from the source) is the most faithful; untick it to rebuild detail
+  from noise in 8 steps (more detail, more freedom — the official ComfyUI graph). Slow: a 2 s clip takes about
+  a minute at 640×360 → 1280×720 on the RTX 5090 (about 4 GB VRAM with the default low-VRAM profile).
+- **Pixel upscaler (creative)** — the *Pixel Spatial Upscaler*: a generative re-render that invents detail
+  (extra objects, altered text/faces). Use it only for artistic effect, never for restoration.
+
+*Style prompt* describes the look only (sharpness, texture, grain, light); do not name objects — every tile
+receives the whole prompt. *Window* (frames refined together, 97 = the training clips) and *Tiles per call*
+(0 = auto) cap VRAM; higher tiles = faster, same result.
 
 **Frame interpolation**
 

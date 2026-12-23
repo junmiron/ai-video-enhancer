@@ -339,6 +339,8 @@ SDXL_PATTERNS = (
 
 LTX_LORA_HF = "DeepBeepMeep/LTX-2"
 LTX_OUTPAINT_LORA = "ltx-2.3-22b-ic-lora-in-outpainting-0.9.safetensors"
+# Refine Details IC-LoRA used by the LTX-2.5 upscale (ltx25_x2, WanGP method ltx25_refine)
+LTX_REFINE_LORA = "ltx-2.5-22b-ic-lora-refine-details-1.0.safetensors"
 
 
 def install_ltx(with_weights: bool) -> None:
@@ -350,16 +352,18 @@ def install_ltx(with_weights: bool) -> None:
     run([find_uv(), "pip", "install", "--python", str(vp), "triton-windows>=3.6,<3.7"], check=False)
     if with_weights:
         log("ltx: WanGP downloads the LTX-2.5 model files itself on the first upscale run")
-        # In-Outpainting IC-LoRA used by the widescreen ltx_outpaint mode (WanGP lora_dir "ltx2")
+        # IC-LoRAs (WanGP lora_dir "ltx2"): In-Outpainting (widescreen ltx_outpaint mode) and
+        # Refine Details (LTX-2.5 upscale ltx25_x2 -> WanGP method ltx25_refine)
         lora_dir = app / "loras" / "ltx2"
         lora_dir.mkdir(parents=True, exist_ok=True)
         env = uv_env()
         env["HF_HOME"] = str(app / "hf")
-        code = (
-            "from huggingface_hub import hf_hub_download\n"
-            f"print('ok', hf_hub_download({LTX_LORA_HF!r}, {LTX_OUTPAINT_LORA!r}, local_dir={str(lora_dir)!r}))\n"
-        )
-        run([str(vp), "-c", code], cwd=app, env=env)
+        for lora in (LTX_OUTPAINT_LORA, LTX_REFINE_LORA):
+            code = (
+                "from huggingface_hub import hf_hub_download\n"
+                f"print('ok', hf_hub_download({LTX_LORA_HF!r}, {lora!r}, local_dir={str(lora_dir)!r}))\n"
+            )
+            run([str(vp), "-c", code], cwd=app, env=env)
 
 
 def install_diffusion(with_weights: bool) -> None:
