@@ -445,16 +445,27 @@ def install_ideogram(with_weights: bool) -> None:
         variant = "fp8"
     repo = IDEOGRAM_HF[variant]
     dest = app / variant
+    # Resolve the login token with the user's DEFAULT Hugging Face home first: the download below
+    # points HF_HOME at the app dir, where `hf auth login`'s token (stored_tokens / token under
+    # ~/.cache/huggingface) is not visible -- only HF_TOKEN would be. The token is captured from
+    # stdout and passed via the environment (never printed, never in a logged command line).
+    tok = subprocess.run(
+        [str(vp), "-c", "from huggingface_hub import get_token; print(get_token() or '')"],
+        capture_output=True, text=True, env=uv_env(),
+    ).stdout.strip()
+    if not tok:
+        raise SystemExit(
+            "Ideogram 4.6 weights are gated on Hugging Face: accept the licence at "
+            f"https://huggingface.co/{repo} , then run `hf auth login` (or set HF_TOKEN) "
+            "and re-run: python engines/setup_engines.py ideogram"
+        )
     env = uv_env()
     env["HF_HOME"] = str(app / "hf")
+    env["HF_TOKEN"] = tok
     code = (
         "import sys\n"
-        "from huggingface_hub import get_token, snapshot_download\n"
+        "from huggingface_hub import snapshot_download\n"
         f"repo = {repo!r}\n"
-        "if not get_token():\n"
-        "    sys.exit('Ideogram 4.6 weights are gated on Hugging Face: accept the licence at "
-        "https://huggingface.co/' + repo + ' , then run `hf auth login` (or set HF_TOKEN) "
-        "and re-run: python engines/setup_engines.py ideogram')\n"
         f"print(snapshot_download(repo, allow_patterns={list(IDEOGRAM_PATTERNS)!r}, "
         f"local_dir={str(dest)!r}))\n"
     )
