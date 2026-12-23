@@ -306,6 +306,31 @@ def test_helper_apply_lora_weights_deltas():
                                      "diffusion_model.layers.9.attention.qkv.lora_B.weight": b}) == 0
 
 
+def test_helper_apply_lora_weights_puts_buffers_on_the_layer_device():
+    """The base layers live on the GPU: a CPU-resident LoRA buffer broke generation with
+    'Expected all tensors to be on the same device, but got mat2 is on cpu'.  A meta-device layer
+    catches a wrapper that stays on the default device."""
+    torch = pytest.importorskip("torch")
+    h = _load_helper()
+
+    class T(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.layers = torch.nn.ModuleList([torch.nn.Module()])
+            self.layers[0].attention = torch.nn.Module()
+            with torch.device("meta"):
+                self.layers[0].attention.qkv = torch.nn.Linear(4, 12, bias=False)
+
+    tf = T()
+    state = {
+        "diffusion_model.layers.0.attention.qkv.lora_A.weight": torch.randn(2, 4),
+        "diffusion_model.layers.0.attention.qkv.lora_B.weight": torch.randn(12, 2),
+    }
+    assert h.apply_lora_weights(tf, state, strength=0.5) == 1
+    w = tf.layers[0].attention.qkv
+    assert w.lora_a.device == torch.device("meta") and w.lora_b.device == torch.device("meta")
+
+
 # -- image pipeline end-to-end (no GPU) -------------------------------------------------------------
 
 

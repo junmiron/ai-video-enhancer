@@ -143,7 +143,12 @@ the helper scripts always run from the app's own `engines/helpers/`.)
   --outpaint-mask MASK.png --no-snapback` wraps the transformer's qkv/o/w1/w2/w3/adaln
   Linears (`base(x) + strength·(x Aᵀ) Bᵀ`, rank 32 / alpha 32) and runs the mask Snapback
   (threshold 255, blur 0, feather 24 px, shade match) — the LoRA card's ComfyUI recipe
-  (gray `#808080` padding, reference canvas, trigger prompt, 12 steps).
+  (gray `#808080` padding, reference canvas, trigger prompt, 12 steps). Measured on the
+  RTX 5090 (fp8, 1024x768 photo -> 1368x768, canvas 1376x768 = 1.06 MP, 12 steps,
+  strength 0.5): ~152 s weight load + 26.6 s sampling, peak VRAM ~23.5 GB; the 204 wrapped
+  layers cost next to nothing. The LoRA A/B buffers are moved onto the base layer's device
+  (CPU-resident buffers fail with `Expected all tensors to be on the same device ... mat2 is
+  on cpu`). Cold disk cache: the same load took ~5.7 min once.
 - **DeFormer** (facebook/DeFormer, `deformer` 1.0.0 from GitHub @ `4799017`) is an
   alternative separator for the same audio modes: 12 instrument stems
   (drums, bass, vocals, piano, ac_guitar, e_guitar, wind, pitched_perc, keys,

@@ -103,8 +103,8 @@ def apply_lora_weights(transformer, state: dict, strength: float = 0.5, alpha: f
 
         def forward(self, x):
             out = self.base(x)
-            a = self.lora_a.to(dtype=x.dtype)
-            b = self.lora_b.to(dtype=x.dtype)
+            a = self.lora_a.to(device=x.device, dtype=x.dtype)
+            b = self.lora_b.to(device=x.device, dtype=x.dtype)
             delta = torch.nn.functional.linear(torch.nn.functional.linear(x, a), b)
             return out + delta * self.scale
 
@@ -133,7 +133,13 @@ def apply_lora_weights(transformer, state: dict, strength: float = 0.5, alpha: f
             continue
         rank = int(a.shape[0])
         scale = float(strength) * (float(alpha) if alpha is not None else float(rank)) / max(1, rank)
-        wrapper = _LoraLinear(target, a.contiguous(), b.contiguous(), scale)  # float32; cast per call
+        # the wrapper holds A/B as buffers: put them on the layer's device (the base layer lives on
+        # the GPU), float32; forward casts to the input dtype (a CPU resident LoRA broke the run
+        # with "mat2 is on cpu, different from cuda:0")
+        ref = next(iter(list(target.parameters()) + list(target.buffers())), None)
+        if ref is not None:
+            a, b = a.to(ref.device), b.to(ref.device)
+        wrapper = _LoraLinear(target, a.contiguous(), b.contiguous(), scale)
         if name.isdigit():
             parent[int(name)] = wrapper
         else:
