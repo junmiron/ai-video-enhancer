@@ -116,6 +116,11 @@ or `nf4` — 14 GB, lowest VRAM), **Steps** (12 is the model's preset), **Seed**
 from the source. The image comes back at the same size. When the job finishes the app
 opens the **Preview** page with the before/after split view.
 
+> Speed on the RTX 5090 (fp8, 768×512, 12 steps): about **3 minutes per image** — ~2.5 min
+> loading the 17 GB of weights + ~20 s generating — peak VRAM ≈ 23 GB. The model is loaded
+> fresh for every job and released right after, so it never shares VRAM with the upscale /
+> face stages.
+>
 > The Ideogram 4.6 weights are **gated** on Hugging Face and the model is under the
 > Ideogram 4.6 Non-Commercial licence (commercial use only below US$1M annual revenue).
 > One-time setup: open https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-fp8 (or

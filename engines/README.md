@@ -115,6 +115,12 @@ the helper scripts always run from the app's own `engines/helpers/`.)
   repo (38 GB; text encoder 16.3 GB + DiT 18.6 GB) does **not** fit a 32 GB card. The
   app-side check says "not installed" until `apps/ideogram/<variant>/{transformer,
   text_encoder,vae}` exist, and the hint spells out the licence + login step.
+  Measured on the RTX 5090 with fp8 (768×512, 12 steps, snapback): **172–194 s per edit
+  = ~153 s model load (17 GB fp8 weights: text_encoder 8.2 GB + transformer 8.7 GB) +
+  ~19 s generation**, peak VRAM 22.9 GB. The helper is one-shot per job (it exits before
+  the next stage, so the image stages never co-reside in VRAM); a second edit in the
+  same session costs the same load again. `HF_TOKEN` may come from an uncommitted `.env`
+  in the repo root (`_dotenv_token()` in `setup_engines.py`).
 - **DeFormer** (facebook/DeFormer, `deformer` 1.0.0 from GitHub @ `4799017`) is an
   alternative separator for the same audio modes: 12 instrument stems
   (drums, bass, vocals, piano, ac_guitar, e_guitar, wind, pitched_perc, keys,
