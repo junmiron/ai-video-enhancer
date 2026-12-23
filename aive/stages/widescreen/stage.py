@@ -26,6 +26,11 @@ Supported Expansion Modes:
    (``outpaint.py`` / ``engines/helpers/engine_outpaint.py``, whole clip in
    ~2 s windows).  Output frames are downscaled to the stage's target dimensions;
    needs ``python engines/setup_engines.py ltx``.
+5. **ideogram_outpaint** — generative outpainting for **single images** (the Image tab):
+   the picture is padded with flat gray to the target aspect and Ideogram 4.6 + the
+   Outpaint LoRA (``ideogram_outpaint.py`` / ``engines/helpers/engine_ideogram.py``)
+   paints the new area; the original pixels are pasted back.  Needs
+   ``python engines/setup_engines.py ideogram``; a video stream raises a clear error.
 """
 from __future__ import annotations
 
@@ -62,6 +67,9 @@ class WidescreenConfig:
     outpaint_prompt: str = ""  # optional prompt for the generated regions (empty -> neutral prompt)
     outpaint_seed: int = 42
     outpaint_window_frames: int = 49  # frames per WanGP window (8k+1; 49 = ~2 s at 24 fps)
+    # ideogram_outpaint (image-only: Ideogram 4.6 + ausboss/Ideogram-4.6-Dev-Outpaint-LoRA)
+    outpaint_strength: float = 0.5  # Outpaint LoRA strength (0.5 recommended, 1.0 also works)
+    outpaint_variant: str = "fp8"  # Ideogram 4.6 weight variant (fp8 | nf4)
 
     def aspect_value(self) -> float:
         if self.target_aspect == "16:9":
@@ -327,6 +335,9 @@ class WidescreenStage(Stage):
         if mode == "ltx_outpaint":
             yield from self._ltx_outpaint(frames, ctx, target_w, target_h, aspect)
             return
+        if mode == "ideogram_outpaint":
+            yield from self._ideogram_outpaint(frames, ctx, target_w, target_h)
+            return
         pad_left = (target_w - ctx.width) // 2
         pad_right = target_w - ctx.width - pad_left
 
@@ -383,6 +394,37 @@ class WidescreenStage(Stage):
         for frame in out:
             check_control(ctx.control)
             yield frame
+
+    def _ideogram_outpaint(
+        self,
+        frames: Iterator[np.ndarray],
+        ctx: StageContext,
+        target_w: int,
+        target_h: int,
+    ) -> Iterator[np.ndarray]:
+        """Ideogram 4.6 + Outpaint LoRA expansion — single images only (the Image tab)."""
+        from .ideogram_outpaint import ideogram_outpaint_frame  # lazy: keeps engine imports out of the UI
+
+        it = iter(frames)
+        first = next(it, None)
+        if first is None:
+            return
+        if next(it, None) is not None:
+            raise ValueError(
+                "The widescreen mode 'Ideogram 4.6 outpaint' works on single images (the Image tab). "
+                "For a video use 'ltx_outpaint' (LTX-2.5 In-Outpainting IC-LoRA) or a non-generative mode."
+            )
+        check_control(ctx.control)
+        yield ideogram_outpaint_frame(
+            first,
+            target_w,
+            target_h,
+            prompt=self.cfg.outpaint_prompt,
+            strength=self.cfg.outpaint_strength,
+            seed=self.cfg.outpaint_seed,
+            variant=self.cfg.outpaint_variant,
+            control=ctx.control,
+        )
 
     def unload(self) -> None:
         """Nothing resident."""

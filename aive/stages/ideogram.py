@@ -134,6 +134,65 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         pass
 
 
+def _run_helper(
+    cmd: list[str], control=None, timeout: float = IDEOGRAM_TIMEOUT_S, what: str = "Ideogram 4.6 edit",
+) -> tuple[int, list[str]]:
+    """Run the engine helper, streaming its output to the log; kill the tree on cancel/timeout.
+
+    Returns ``(returncode, last_lines)``; raises PipelineCancelled on a cancel request.
+    """
+    env = _engine_env("ideogram")
+    env.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
+    t0 = time.time()
+    proc = popen_hidden(
+        cmd, cwd=str(engine_app_dir("ideogram")), env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+    )
+    lines: list[str] = []
+    cancelled = False
+
+    def _reader() -> None:
+        assert proc.stdout is not None
+        try:
+            for line in iter(proc.stdout.readline, ""):
+                line = line.rstrip()
+                if not line:
+                    continue
+                lines.append(line)
+                if len(lines) > 60:
+                    del lines[0]
+                if line.startswith("PROGRESS ") or line.startswith("ERROR "):
+                    log.info("[ideogram] %s", line)
+                else:
+                    log.debug("[ideogram] %s", line)
+        except Exception:  # pragma: no cover - pipe closed during shutdown
+            pass
+        finally:
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
+
+    th = threading.Thread(target=_reader, daemon=True)
+    th.start()
+    while th.is_alive():
+        th.join(timeout=0.2)
+        if control is not None and getattr(control, "cancelled", False) and proc.poll() is None:
+            cancelled = True
+            log.warning("%s cancelled by user: killing helper pid %s", what, proc.pid)
+            _kill_tree(proc)
+            break
+        if proc.poll() is None and time.time() - t0 > timeout:
+            log.error("%s timed out after %.0f s: killing helper pid %s", what, timeout, proc.pid)
+            _kill_tree(proc)
+            break
+    rc = proc.wait()
+    th.join(timeout=2.0)
+    if cancelled:
+        raise PipelineCancelled()
+    return rc, lines
+
+
 def ideogram_edit(
     frame: np.ndarray,
     prompt: str,
@@ -175,55 +234,8 @@ def ideogram_edit(
             "Ideogram 4.6 edit (%s, %d steps, seed %d, snapback %s): %s",
             variant, int(steps), int(seed), "on" if snapback else "off", str(prompt)[:160],
         )
-        env = _engine_env("ideogram")
-        env.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
         t0 = time.time()
-        proc = popen_hidden(
-            cmd, cwd=str(engine_app_dir("ideogram")), env=env,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-        )
-        lines: "list[str]" = []
-        cancelled = False
-
-        def _reader() -> None:
-            assert proc.stdout is not None
-            try:
-                for line in iter(proc.stdout.readline, ""):
-                    line = line.rstrip()
-                    if not line:
-                        continue
-                    lines.append(line)
-                    if len(lines) > 60:
-                        del lines[0]
-                    if line.startswith("PROGRESS ") or line.startswith("ERROR "):
-                        log.info("[ideogram] %s", line)
-                    else:
-                        log.debug("[ideogram] %s", line)
-            except Exception:  # pragma: no cover - pipe closed during shutdown
-                pass
-            finally:
-                try:
-                    proc.stdout.close()
-                except Exception:
-                    pass
-
-        th = threading.Thread(target=_reader, daemon=True)
-        th.start()
-        while th.is_alive():
-            th.join(timeout=0.2)
-            if control is not None and getattr(control, "cancelled", False) and proc.poll() is None:
-                cancelled = True
-                log.warning("Ideogram edit cancelled by user: killing helper pid %s", proc.pid)
-                _kill_tree(proc)
-                break
-            if proc.poll() is None and time.time() - t0 > timeout:
-                log.error("Ideogram edit timed out after %.0f s: killing helper pid %s", timeout, proc.pid)
-                _kill_tree(proc)
-                break
-        rc = proc.wait()
-        th.join(timeout=2.0)
-        if cancelled:
-            raise PipelineCancelled()
+        rc, lines = _run_helper(cmd, control=control, timeout=timeout)
         if rc != 0 or not out.exists():
             tail = " | ".join(lines[-8:]) or "no output image"
             raise RuntimeError(f"Ideogram edit failed (rc={rc}): {tail}")
@@ -232,6 +244,125 @@ def ideogram_edit(
         if result.shape[0] != h or result.shape[1] != w:
             result = cv2.resize(result, (w, h), interpolation=cv2.INTER_AREA)
         log.info("Ideogram 4.6 edit done in %.0f s (%dx%d)", time.time() - t0, w, h)
+        return result
+    finally:
+        import shutil
+
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# -- Ideogram 4.6 Outpaint LoRA (widescreen "ideogram_outpaint" mode, images) ----------------------
+#: ausboss/Ideogram-4.6-Dev-Outpaint-LoRA — a rank-32 adapter of Ideogram 4.6 Dev that paints the
+#: flat-gray padding of a canvas with more of the scene (the original pixels are put back).
+IDEOGRAM_OUTPAINT_HF = "ausboss/Ideogram-4.6-Dev-Outpaint-LoRA"
+IDEOGRAM_OUTPAINT_LORA = "ideogram-4.6-dev-outpaint.safetensors"
+IDEOGRAM_OUTPAINT_STRENGTH = 0.5
+#: the trigger instruction the LoRA was trained on (always first; an optional sentence may follow)
+IDEOGRAM_OUTPAINT_PROMPT = (
+    "Outpaint the image: replace the solid gray areas with a seamless continuation of the scene, "
+    "keeping the existing picture unchanged."
+)
+
+
+def ideogram_outpaint_lora() -> Path:
+    """Path of the Outpaint LoRA safetensors (``<engines>/apps/ideogram/loras/outpaint``)."""
+    return engine_app_dir("ideogram") / "loras" / "outpaint" / IDEOGRAM_OUTPAINT_LORA
+
+
+def ideogram_outpaint_hint() -> str:
+    return (
+        f"Ideogram 4.6 outpaint needs the Outpaint LoRA ({IDEOGRAM_OUTPAINT_LORA}, from "
+        f"https://huggingface.co/{IDEOGRAM_OUTPAINT_HF}). Run: python engines/setup_engines.py ideogram"
+    )
+
+
+def build_outpaint_command(
+    canvas: Path,
+    out: Path,
+    mask: Path,
+    prompt: str,
+    variant: str = "fp8",
+    steps: int = IDEOGRAM_STEPS,
+    seed: int = 0,
+    strength: float = IDEOGRAM_OUTPAINT_STRENGTH,
+    device: str = "cuda",
+    lora: Path | None = None,
+) -> list[str]:
+    """Command line for the helper's outpaint (LoRA + mask Snapback) mode (separate for tests)."""
+    return [
+        str(engine_python("ideogram")), "-u", str(_helper("engine_ideogram.py")),
+        "--in", str(canvas), "--out", str(out),
+        "--prompt", prompt,
+        "--weights-dir", str(ideogram_weights_dir(variant)),
+        "--variant", variant if variant in IDEOGRAM_REPOS else "fp8",
+        "--steps", str(int(steps or IDEOGRAM_STEPS)),
+        "--seed", str(int(seed)),
+        "--device", device,
+        "--lora", str(lora or ideogram_outpaint_lora()),
+        "--lora-strength", f"{float(strength):g}",
+        "--outpaint-mask", str(mask),
+        "--no-snapback",
+    ]
+
+
+def ideogram_outpaint_edit(
+    canvas: np.ndarray,
+    mask: np.ndarray,
+    prompt: str,
+    variant: str = "fp8",
+    steps: int = IDEOGRAM_STEPS,
+    seed: int = 0,
+    strength: float = IDEOGRAM_OUTPAINT_STRENGTH,
+    device: str = "cuda",
+    control=None,
+    timeout: float = IDEOGRAM_TIMEOUT_S,
+) -> np.ndarray:
+    """Paint the gray padding of ``canvas`` with the Outpaint LoRA; returns RGB uint8 canvas-size.
+
+    ``canvas``: the source image placed on a flat #808080 canvas (the reference image);
+    ``mask``: uint8, 255 = the padding to paint, 0 = the source (Snapback restores those pixels).
+    """
+    import cv2
+    from PIL import Image
+
+    if not str(prompt or "").strip():
+        raise ValueError("Ideogram 4.6 outpaint needs the prompt (the LoRA's trigger instruction).")
+    if not ideogram_installed(variant):
+        raise RuntimeError(ideogram_hint(variant))
+    lora = ideogram_outpaint_lora()
+    if not lora.is_file():
+        raise RuntimeError(ideogram_outpaint_hint())
+    ch, cw = canvas.shape[:2]
+    if min(ch, cw) < 256:
+        raise ValueError(f"Ideogram 4.6 outpaint canvas must be at least 256 px per side (got {cw}x{ch}).")
+    if mask.shape[:2] != (ch, cw):
+        raise ValueError(f"outpaint mask {mask.shape[1]}x{mask.shape[0]} does not match the canvas {cw}x{ch}")
+
+    work = Path(tempfile.mkdtemp(prefix="aive_ideo_outpaint_"))
+    try:
+        src = work / "canvas.png"
+        msk = work / "mask.png"
+        out = work / "out.png"
+        Image.fromarray(np.ascontiguousarray(canvas)).save(src)
+        Image.fromarray(np.ascontiguousarray(mask)).convert("L").save(msk)
+        cmd = build_outpaint_command(
+            src, out, msk, prompt, variant=variant, steps=steps, seed=seed, strength=strength,
+            device=device, lora=lora,
+        )
+        log.info(
+            "Ideogram 4.6 outpaint (%s, %d steps, seed %d, LoRA strength %.2f, canvas %dx%d): %s",
+            variant, int(steps), int(seed), float(strength), cw, ch, str(prompt)[:200],
+        )
+        t0 = time.time()
+        rc, lines = _run_helper(cmd, control=control, timeout=timeout, what="Ideogram 4.6 outpaint")
+        if rc != 0 or not out.exists():
+            tail = " | ".join(lines[-8:]) or "no output image"
+            raise RuntimeError(f"Ideogram outpaint failed (rc={rc}): {tail}")
+
+        result = np.asarray(Image.open(out).convert("RGB"), dtype=np.uint8)
+        if result.shape[:2] != (ch, cw):
+            result = cv2.resize(result, (cw, ch), interpolation=cv2.INTER_AREA)
+        log.info("Ideogram 4.6 outpaint done in %.0f s (%dx%d)", time.time() - t0, cw, ch)
         return result
     finally:
         import shutil

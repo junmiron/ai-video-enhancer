@@ -141,6 +141,8 @@ class Settings:
     widescreen_outpaint_resolution: str = "auto"  # auto | 1280x704 | 1536x640 | ...
     widescreen_outpaint_prompt: str = ""  # optional prompt for the generated wings
     widescreen_outpaint_seed: int = 42
+    # ideogram_outpaint mode (image-only: Ideogram 4.6 + ausboss/Ideogram-4.6-Dev-Outpaint-LoRA)
+    widescreen_outpaint_strength: float = 0.5  # Outpaint LoRA strength (0.5 recommended, 1.0 also works)
 
     # Face restoration (codeformer | gfp_transformer — see aive/stages/face/models.py)
     face_enabled: bool = False

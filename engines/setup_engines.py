@@ -113,6 +113,10 @@ IDEOGRAM_PKG = (
     "@8d4685de27e2ba222dee8c757842c923f4cbb67d"
 )
 IDEOGRAM_HF = {"fp8": "ideogram-ai/Ideogram-4.6-dev-fp8", "nf4": "ideogram-ai/Ideogram-4.6-dev-nf4"}
+# Outpaint LoRA for the image widescreen mode "ideogram_outpaint" (ausboss; public, non-commercial
+# licence of the base model). rank 32 / alpha 32, 212 MB.
+IDEOGRAM_OUTPAINT_HF = "ausboss/Ideogram-4.6-Dev-Outpaint-LoRA"
+IDEOGRAM_OUTPAINT_LORA = "ideogram-4.6-dev-outpaint.safetensors"
 IDEOGRAM_PATTERNS = (
     "model_index.json", "scheduler/*", "transformer/*", "vae/*", "text_encoder/*", "tokenizer/*",
 )
@@ -498,6 +502,16 @@ def install_ideogram(with_weights: bool) -> None:
         f"repo = {repo!r}\n"
         f"print(snapshot_download(repo, allow_patterns={list(IDEOGRAM_PATTERNS)!r}, "
         f"local_dir={str(dest)!r}))\n"
+    )
+    run([str(vp), "-c", code], cwd=app, env=env)
+    # The Outpaint LoRA (public repo, no licence gate): widescreen mode "ideogram_outpaint" on the
+    # Image tab.  It is an adapter of the weights above, so it is fetched with them.
+    lora_dir = app / "loras" / "outpaint"
+    lora_dir.mkdir(parents=True, exist_ok=True)
+    code = (
+        "from huggingface_hub import hf_hub_download\n"
+        f"print('ok', hf_hub_download({IDEOGRAM_OUTPAINT_HF!r}, {IDEOGRAM_OUTPAINT_LORA!r}, "
+        f"local_dir={str(lora_dir)!r}))\n"
     )
     run([str(vp), "-c", code], cwd=app, env=env)
 

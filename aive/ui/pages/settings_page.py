@@ -575,21 +575,27 @@ class SettingsPage(QWidget):
             "Generative Outpaint — LTX-2.5 In-Outpainting IC-LoRA (WanGP, slow, needs LTX engine)",
             "ltx_outpaint",
         )
+        self.ws_mode_combo.addItem(
+            "Generative Outpaint — Ideogram 4.6 Outpaint LoRA (images, needs Ideogram engine)",
+            "ideogram_outpaint",
+        )
         ws_r2b.addWidget(self.ws_mode_combo, 1)
         gl.addLayout(ws_r2b)
 
         ws_r3 = QHBoxLayout()
-        ws_r3.addWidget(QLabel("Outpaint prompt:"))
+        self.ws_outpaint_prompt_lbl = QLabel("Outpaint prompt:")
+        ws_r3.addWidget(self.ws_outpaint_prompt_lbl)
         self.ws_outpaint_prompt_edit = QLineEdit()
         self.ws_outpaint_prompt_edit.setPlaceholderText(
-            "Optional: describe only the new wings (e.g. 'a sunlit room continuing the wall and shelf'); "
-            "leave empty for a neutral continuation prompt"
+            "Optional: one plain sentence about what goes in the new area (e.g. 'the beach continues with "
+            "palms and sea'); empty = the scene continues by itself"
         )
         ws_r3.addWidget(self.ws_outpaint_prompt_edit, 1)
         gl.addLayout(ws_r3)
 
         ws_r4 = QHBoxLayout()
-        ws_r4.addWidget(QLabel("Outpaint canvas:"))
+        self.ws_outpaint_canvas_lbl = QLabel("Outpaint canvas:")
+        ws_r4.addWidget(self.ws_outpaint_canvas_lbl)
         self.ws_outpaint_res_combo = QComboBox()
         self.ws_outpaint_res_combo.addItem("Auto (~1 MP for the aspect)", "auto")
         for res in ("1280x704", "1536x640", "1280x960", "1024x1024", "704x1280"):
@@ -599,13 +605,32 @@ class SettingsPage(QWidget):
             "with the model kept in VRAM (WanGP profile 1). The result is downscaled to the stage's target size."
         )
         ws_r4.addWidget(self.ws_outpaint_res_combo)
-        ws_r4.addWidget(QLabel("Seed:"))
+        self.ws_outpaint_seed_lbl = QLabel("Seed:")
+        ws_r4.addWidget(self.ws_outpaint_seed_lbl)
         self.ws_outpaint_seed_spin = QSpinBox()
         self.ws_outpaint_seed_spin.setRange(0, 2_000_000_000)
         self.ws_outpaint_seed_spin.setValue(42)
         ws_r4.addWidget(self.ws_outpaint_seed_spin)
         ws_r4.addStretch(1)
         gl.addLayout(ws_r4)
+
+        ws_r5 = QHBoxLayout()
+        self.ws_outpaint_strength_lbl = QLabel("Outpaint LoRA strength:")
+        ws_r5.addWidget(self.ws_outpaint_strength_lbl)
+        self.ws_outpaint_strength_spin = QDoubleSpinBox()
+        self.ws_outpaint_strength_spin.setRange(0.0, 1.5)
+        self.ws_outpaint_strength_spin.setSingleStep(0.05)
+        self.ws_outpaint_strength_spin.setDecimals(2)
+        self.ws_outpaint_strength_spin.setValue(0.5)
+        self.ws_outpaint_strength_spin.setToolTip(
+            "Ideogram 4.6 Outpaint LoRA strength (ideogram_outpaint mode): 0.5 as recommended by the LoRA's "
+            "author, 1.0 also works. 0 = plain Ideogram 4.6, which often leaves the gray padding unpainted.\n"
+            "The canvas is padded to about 1.4 MP (the trained size); the original pixels are pasted back, "
+            "only the last 24 px along the new area are blended."
+        )
+        ws_r5.addWidget(self.ws_outpaint_strength_spin)
+        ws_r5.addStretch(1)
+        gl.addLayout(ws_r5)
         lay.addWidget(g)
 
         # -- Face restoration -------------------------------------------------
@@ -1100,7 +1125,7 @@ class SettingsPage(QWidget):
                   self.lanczos_blend_spin, self.deflicker_size_spin, self.grain_strength_spin,
                   self.face_smooth_spin, self.face_anchor_spin, self.face_preclean_spin,
                   self.image_quality_spin, self.ideogram_steps_spin, self.ideogram_seed_spin,
-                  self.ltx_window_spin, self.ltx_tiles_spin):
+                  self.ltx_window_spin, self.ltx_tiles_spin, self.ws_outpaint_strength_spin):
             w.valueChanged.connect(self._on_change)
         for w in (
             self.sr_cb, self.sr_pass2_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
@@ -1130,6 +1155,7 @@ class SettingsPage(QWidget):
         self.opt_flow_cb.toggled.connect(self._on_opt_flow_toggled)
         self.sdxl_negative_edit.textChanged.connect(lambda _t: self._on_change())
         self._sync_face_state()
+        self._sync_ws_state()
         self._groups: dict[str, QGroupBox] = {gb.title(): gb for gb in body.findChildren(QGroupBox)}
         if groups is not None:
             self.set_visible_groups(groups)
@@ -1387,6 +1413,8 @@ class SettingsPage(QWidget):
                 self.ws_outpaint_res_combo, getattr(s, "widescreen_outpaint_resolution", "auto") or "auto"
             )
             self.ws_outpaint_seed_spin.setValue(int(getattr(s, "widescreen_outpaint_seed", 42) or 42))
+            _ws_str = getattr(s, "widescreen_outpaint_strength", 0.5)
+            self.ws_outpaint_strength_spin.setValue(0.5 if _ws_str is None else float(_ws_str))
             self.sdxl_hires_cb.setChecked(bool(getattr(s, "sdxl_hires_enabled", False)))
             self._set_combo_by_data(self.sdxl_hires_scale_combo, int(getattr(s, "sdxl_hires_scale", 1) or 1))
             _txt = str(getattr(s, "sdxl_prompt", "") or "")
@@ -1478,6 +1506,7 @@ class SettingsPage(QWidget):
         self._sync_audio_state()
         self._sync_ideogram_state()
         self._sync_ltx_state()
+        self._sync_ws_state()
         self._update_estimate()
 
     def collect(self) -> dict:
@@ -1562,6 +1591,7 @@ class SettingsPage(QWidget):
             "widescreen_outpaint_prompt": self.ws_outpaint_prompt_edit.text().strip(),
             "widescreen_outpaint_resolution": self.ws_outpaint_res_combo.currentData() or "auto",
             "widescreen_outpaint_seed": int(self.ws_outpaint_seed_spin.value()),
+            "widescreen_outpaint_strength": float(self.ws_outpaint_strength_spin.value()),
             "sdxl_hires_enabled": bool(self.sdxl_hires_cb.isChecked()),
             "sdxl_hires_scale": int(self.sdxl_hires_scale_combo.currentData() or 1),
             "sdxl_prompt": self.sdxl_prompt_edit.text().strip(),
@@ -1685,6 +1715,21 @@ class SettingsPage(QWidget):
         for w in (self.face_temporal_cb, self.face_smooth_spin, self.face_anchor_spin, self.face_preclean_spin):
             w.setEnabled(on)
 
+    def _sync_ws_state(self) -> None:
+        """Widescreen: the outpaint prompt/seed apply to the generative outpaint modes only, the LTX
+        canvas only to ltx_outpaint and the Outpaint LoRA strength only to ideogram_outpaint."""
+        mode = self.ws_mode_combo.currentData() or "anamorphic_smart"
+        outpaint = mode in ("ltx_outpaint", "ideogram_outpaint")
+        ltx = mode == "ltx_outpaint"
+        ideo = mode == "ideogram_outpaint"
+        for w in (self.ws_outpaint_prompt_lbl, self.ws_outpaint_prompt_edit, self.ws_outpaint_seed_lbl,
+                  self.ws_outpaint_seed_spin):
+            w.setEnabled(outpaint)
+        for w in (self.ws_outpaint_canvas_lbl, self.ws_outpaint_res_combo):
+            w.setEnabled(ltx)
+        for w in (self.ws_outpaint_strength_lbl, self.ws_outpaint_strength_spin):
+            w.setEnabled(ideo)
+
     def _ltx_model_selected(self) -> bool:
         """True when AI upscaling is on and 'ltx25_x2' is picked as Pass 1 or Pass 2 model."""
         if not self.sr_cb.isChecked():
@@ -1719,6 +1764,7 @@ class SettingsPage(QWidget):
         self._sync_audio_state()
         self._sync_ideogram_state()
         self._sync_ltx_state()
+        self._sync_ws_state()
         self._update_estimate()
         self.settings_changed.emit()
 

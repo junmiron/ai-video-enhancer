@@ -139,12 +139,13 @@ class PipelineConfig:
     # Widescreen aspect-ratio expansion
     widescreen_enabled: bool = False
     widescreen_target_aspect: str = "16:9"  # 16:9 | 21:9 | custom
-    widescreen_mode: str = "anamorphic_smart"  # anamorphic_smart | ambient_fill | generative_outpaint
+    widescreen_mode: str = "anamorphic_smart"  # anamorphic_smart | ambient_fill | generative_outpaint | ltx_outpaint | ideogram_outpaint
     widescreen_center_safe: float = 0.60
     widescreen_blur: int = 45
     widescreen_outpaint_resolution: str = "auto"  # ltx_outpaint canvas: auto | WxH
     widescreen_outpaint_prompt: str = ""
     widescreen_outpaint_seed: int = 42
+    widescreen_outpaint_strength: float = 0.5  # ideogram_outpaint: Outpaint LoRA strength
 
     # Face restoration
     face_enabled: bool = False
@@ -259,6 +260,9 @@ class PipelineConfig:
             widescreen_outpaint_resolution=getattr(s, "widescreen_outpaint_resolution", "auto") or "auto",
             widescreen_outpaint_prompt=getattr(s, "widescreen_outpaint_prompt", "") or "",
             widescreen_outpaint_seed=int(getattr(s, "widescreen_outpaint_seed", 42) or 42),
+            widescreen_outpaint_strength=float(
+                0.5 if getattr(s, "widescreen_outpaint_strength", 0.5) is None else s.widescreen_outpaint_strength
+            ),
             face_enabled=s.face_enabled,
             face_model=s.face_model,
             face_fidelity=s.face_fidelity,
@@ -391,6 +395,8 @@ class PipelineConfig:
             outpaint_resolution=self.widescreen_outpaint_resolution,
             outpaint_prompt=self.widescreen_outpaint_prompt,
             outpaint_seed=self.widescreen_outpaint_seed,
+            outpaint_strength=self.widescreen_outpaint_strength,
+            outpaint_variant=str(getattr(self, "ideogram_variant", "") or "fp8"),
         )
 
     def face_config(self):

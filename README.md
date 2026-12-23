@@ -68,7 +68,8 @@ output on top.
   extension / codec restoration (mp3/wav/flac → m4a/flac/wav/mp3).
 - **Ideogram 4.6 dev AI image edit** (Image tab): gated HF weights (`hf auth login` +
   licence acceptance, non-commercial), 9.3B flow-matching DiT, 12 steps, prompt-driven
-  edit before upscale/face, with a before/after preview on the Preview page.
+  edit before upscale/face, with a before/after preview on the Preview page; plus the
+  Outpaint LoRA for image widescreen expansion (flat-gray padded canvas → new area).
 - **Home workspace** with Video / Audio / Image tabs: drop a file and set the options
   right below it — each tab shows the Advanced options for that media type (the Video
   tab the whole page minus About, the Image tab only the image groups, the Audio tab a
@@ -86,7 +87,8 @@ output on top.
   (exact 1:1 centre plateau, geometry-capped, smooth edge stretch), ambient
   outfill (blurred dimmed wings), mirror outfill (reflected wings, feathered seam) or
   generative outpainting with LTX-2.5 22B + the In-Outpainting IC-LoRA through WanGP
-  (~22.5 GiB VRAM at 1280x704 on a 32 GB card).
+  (~22.5 GiB VRAM at 1280x704 on a 32 GB card) — and, for single images, Ideogram 4.6 +
+  the Outpaint LoRA (`ausboss/Ideogram-4.6-Dev-Outpaint-LoRA`).
 - **2D-to-3D stereoscopy** (with the depth pass): DIBR left/right views →
   Half/Full SBS, Half/Full Over-Under or Red-Cyan anaglyph (Dubois / half-colour),
   adjustable separation and convergence, Telea/edge-fill disocclusion inpainting.

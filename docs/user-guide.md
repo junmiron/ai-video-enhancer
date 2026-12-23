@@ -103,7 +103,8 @@ Overtone variant + steps for the `overtone` mode, nothing extra for `upsample48k
 just convert the format. *Analyze & suggest* still works on the Audio tab.
 
 **Image tab** — the Advanced groups that apply to a single image: Upscale, SDXL HiRes
-Fix, Artifact detection & repair, Widescreen expansion, Face restoration, **Ideogram 4.6
+Fix, Artifact detection & repair, Widescreen expansion (incl. the Ideogram 4.6 Outpaint
+LoRA mode), Face restoration, **Ideogram 4.6
 AI edit** and **Image output** (PNG / JPEG / WebP + quality). Its Preset combo lists the
 image presets: *Anime image x2*, *Photo restore x4*, *Old photo (face + denoise)*, *AI
 detail pass (SDXL HiRes Fix 1×)*.
@@ -128,6 +129,12 @@ opens the **Preview** page with the before/after split view.
 > `HF_TOKEN`), then `python engines/setup_engines.py ideogram` (add
 > `AIVE_IDEOGRAM_VARIANT=nf4` for the nf4 weights). Without the login the job stops with
 > a hint telling you exactly this. The bf16 repo (38 GB) does not fit a 32 GB GPU.
+>
+> The same setup also fetches the public **Outpaint LoRA**
+> (`ausboss/Ideogram-4.6-Dev-Outpaint-LoRA`, 212 MB, into
+> `engines/apps/ideogram/loras/outpaint/`) used by the image widescreen mode
+> *Generative Outpaint — Ideogram 4.6 Outpaint LoRA*; it runs under the same Ideogram
+> Non-Commercial licence.
 
 ### Temp files
 
@@ -215,7 +222,8 @@ Converts non-widescreen sources (4:3, 1:1, vertical) to 16:9 or 21:9 without bla
 - **Smart Anamorphic** — keeps a centred plateau at an exact 1:1 horizontal scale and stretches only the margins smoothly (up to 4× at the frame edge). The plateau is limited by geometry: with the 4× edge-stretch cap the 1:1 zone covers about a third of the width for 4:3 → 16:9 (the log line in the Processing page states the effective percentage); targets more than ~1.6× wider than the source fall back to plain horizontal scaling.
 - **Ambient Outfill** — original centred at its true aspect ratio, wings filled with a blurred, dimmed copy and soft drop-shadows.
 - **Mirror Outfill** — wings are the mirrored adjacent margins, cross-faded at the seam (a reflection, not generative outpainting).
-- **Generative Outpaint — LTX-2.5 In-Outpainting IC-LoRA (WanGP)** — real generative expansion of the whole clip with LTX-2.5 22B and the In-Outpainting IC-LoRA through the LTX engine (`python engines/setup_engines.py ltx`). Runs per clip in ~2 s windows; measured **~22.5 GiB VRAM** at the default 1280x704 canvas on a 32 GB card (about a minute per 2 s window). "Outpaint prompt" optionally describes only the new wings (empty → neutral continuation prompt); "Outpaint canvas" picks the generation resolution (Auto ≈ 1 MP for the aspect); "Seed" fixes the sampling. The result is downscaled to the stage's target size, so the later upscale stage still decides the final resolution. Needs ~1.3 GB extra for the IC-LoRA if not already present (downloaded by the engine).
+- **Generative Outpaint — LTX-2.5 In-Outpainting IC-LoRA (WanGP)** — real generative expansion of the whole clip with LTX-2.5 22B and the In-Outpainting IC-LoRA through the LTX engine (`python engines/setup_engines.py ltx`). Runs per clip in ~2 s windows; measured **~22.5 GiB VRAM** at the default 1280x704 canvas on a 32 GB card (about a minute per 2 s window). "Outpaint prompt" optionally des
+- **Generative Outpaint — Ideogram 4.6 Outpaint LoRA (images only)** — expands a *single image* to the target aspect with **Ideogram 4.6 Dev + `ausboss/Ideogram-4.6-Dev-Outpaint-LoRA`** (rank-32 adapter, 212 MB, fetched by `python engines/setup_engines.py ideogram`; same engine and licence as the Ideogram edit). The picture is padded with flat gray `#808080` to about **1.4 MP** on a 32-px grid (the size the LoRA was trained on), the canvas is given to the model with the LoRA's trigger instruction *"Outpaint the image: replace the solid gray areas with a seamless continuation of the scene, keeping the existing picture unchanged."* (+ the optional *Outpaint prompt* sentence about what belongs in the new area), 12 steps, **LoRA strength 0.5** (1.0 also works), then Snapback puts the original pixels back (24 px blend, tone matched). The result is resized to the target size and your original is pasted back at full resolution. The Mode list offers it only for images — a video job using it stops with a clear error (use the LTX outpainting mode for video). Limits from the LoRA's author: a face cut by the frame edge cannot be known (keep faces inside), very large extensions need a second pass on the result, canvases above ~1.5 MP are untested, and not every seed is clean. Measured on the RTX 5090 (fp8, 1024×768 → 1364×768): ~2.5 min for the weight load + ~20 s of sampling — the same ~23 GB peak as the Ideogram edit.cribes only the new wings (empty → neutral continuation prompt); "Outpaint canvas" picks the generation resolution (Auto ≈ 1 MP for the aspect); "Seed" fixes the sampling. The result is downscaled to the stage's target size, so the later upscale stage still decides the final resolution. Needs ~1.3 GB extra for the IC-LoRA if not already present (downloaded by the engine).
 
 ### Face restoration (optional)
 Runs after the upscale stage, before QA.

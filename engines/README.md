@@ -15,7 +15,7 @@ as child processes started by `aive/stages/upscale/engine_runner.py`.
 | `ltx25_x2`; widescreen `ltx_outpaint` | LTX-2.5 upscale via WanGP; widescreen generative outpainting with the In-Outpainting IC-LoRA (`ltx-2.3-22b-ic-lora-in-outpainting-0.9.safetensors`, 1.31 GB in `apps/wangp/loras/ltx2/`) | `venv_ltx` (py3.11, torch 2.10 cu130) | `apps/wangp` (models download on first use) | WanGP / LTX-2 Community licences |
 | audio mode `overtone` (`overtone_base`, `overtone_small`) | Overtone (mrfakename/overtone): 48 kHz stereo bandwidth extension / codec restoration, 2 flow-matching steps (`engine_overtone.py`) | `venv_overtone` (py3.12, torch 2.10 cu128, overtone 0.1) | `apps/overtone` (overtone-base 61.6 MB + overtone-small 37.4 MB) | Apache-2.0 |
 | audio modes `separate_sr_remix` / `separate_sr_multichannel` | Separator: Demucs 4.1 `htdemucs` (4 stems) **or** DeFormer 1.0 (`deformer_m.pt` default; `deformer_s`, `deformer_paper`, `deformer_paper_adv`) — 12 stems folded into the same 4 groups; + AudioSR 0.0.7 (`audiosr_basic`, `audiosr_speech`) | `venv_audio` (py3.11, torch 2.10 cu128 + torchaudio 2.10, numpy 1.23.5, transformers 4.30.2) | `apps/audio/hf` (2 × 6.2 GB AudioSR) + `apps/audio/deformer` (4 checkpoints, 2.0 GB; sha256-checked) + Demucs `htdemucs` on first run | MIT (AudioSR, Demucs); **DeFormer weights CC-BY-NC 4.0 (non-commercial)** |
-| Image-tab `ideogram_enabled` (`GROUP_IDEOGRAM`) | Ideogram 4.6 dev AI image edit (ideogram-ai/Ideogram-4.6-dev): 9.3B single-stream flow-matching DiT, Qwen3-VL-8B text encoder, 12 steps, no CFG, snapback (`engine_ideogram.py`) | `venv_ideogram` (py3.12, torch 2.12.1 cu130, transformers 5.27, bitsandbytes, peft; `ideogram-4-6` from GitHub @`8d4685d`) | `apps/ideogram/fp8` (ideogram-ai/Ideogram-4.6-dev-fp8, 18.7 GB of weights, 21 GB repo) or `apps/ideogram/nf4` (Ideogram-4.6-dev-nf4, 12 GB) — **gated**: accept the licence on the model page + `hf auth login` | weights: Ideogram 4.6 Non-Commercial (commercial only < US$1M revenue); code Apache-2.0 |
+| Image-tab `ideogram_enabled` (`GROUP_IDEOGRAM`); widescreen `ideogram_outpaint` | Ideogram 4.6 dev AI image edit (ideogram-ai/Ideogram-4.6-dev): 9.3B single-stream flow-matching DiT, Qwen3-VL-8B text encoder, 12 steps, no CFG, snapback (`engine_ideogram.py`); the same helper runs the **Outpaint LoRA** (`ausboss/Ideogram-4.6-Dev-Outpaint-LoRA`, 212 MB in `apps/ideogram/loras/outpaint/`) — `--lora/--lora-strength/--outpaint-mask` | `venv_ideogram` (py3.12, torch 2.12.1 cu130, transformers 5.27, bitsandbytes, peft; `ideogram-4-6` from GitHub @`8d4685d`) | `apps/ideogram/fp8` (ideogram-ai/Ideogram-4.6-dev-fp8, 18.7 GB of weights, 21 GB repo) or `apps/ideogram/nf4` (Ideogram-4.6-dev-nf4, 12 GB) — **gated**: accept the licence on the model page + `hf auth login` | weights: Ideogram 4.6 Non-Commercial (commercial only < US$1M revenue); code Apache-2.0 |
 
 One venv per engine on purpose: RelayVSR pins `diffusers==0.37.1`, VOSR pins
 `0.35.0`, Kandinsky needs `>=0.42.0`, and WanGP needs Python 3.11 + torchaudio +
@@ -136,6 +136,14 @@ the helper scripts always run from the app's own `engines/helpers/`.)
   the next stage, so the image stages never co-reside in VRAM); a second edit in the
   same session costs the same load again. `HF_TOKEN` may come from an uncommitted `.env`
   in the repo root (`_dotenv_token()` in `setup_engines.py`).
+  **Outpaint LoRA** (image widescreen mode `ideogram_outpaint`):
+  `ausboss/Ideogram-4.6-Dev-Outpaint-LoRA` →
+  `apps/ideogram/loras/outpaint/ideogram-4.6-dev-outpaint.safetensors` (212 MB, public,
+  fetched by `install_ideogram`). `engine_ideogram.py --lora PATH --lora-strength 0.5
+  --outpaint-mask MASK.png --no-snapback` wraps the transformer's qkv/o/w1/w2/w3/adaln
+  Linears (`base(x) + strength·(x Aᵀ) Bᵀ`, rank 32 / alpha 32) and runs the mask Snapback
+  (threshold 255, blur 0, feather 24 px, shade match) — the LoRA card's ComfyUI recipe
+  (gray `#808080` padding, reference canvas, trigger prompt, 12 steps).
 - **DeFormer** (facebook/DeFormer, `deformer` 1.0.0 from GitHub @ `4799017`) is an
   alternative separator for the same audio modes: 12 instrument stems
   (drums, bass, vocals, piano, ac_guitar, e_guitar, wind, pitched_perc, keys,
@@ -170,7 +178,8 @@ the helper scripts always run from the app's own `engines/helpers/`.)
 setup_engines.py        installer (stdlib only; run with any Python 3)
 helpers/engine_stream.py  streaming adapter for RelayVSR / VOSR / Kandinsky (VSR + ImageSR)
 helpers/engine_ltx.py     LTX-2.5 adapter through WanGP
-helpers/engine_outpaint.py LTX-2.5 + In-Outpainting IC-LoRA spatial outpainting (widescreen)
+helpers/engine_outpaint.py LTX-2.5 + In-Outpainting IC-LoRA spatial outpainting (widescreen, video)
+helpers/engine_ideogram.py Ideogram 4.6 image edit + Outpaint LoRA (image widescreen, --lora/--outpaint-mask)
 helpers/engine_audio.py   Demucs + AudioSR audio pipeline
 venv_<engine>/          per-engine Python venvs (gitignored)
 apps/<engine>/          engine code + weights (gitignored)

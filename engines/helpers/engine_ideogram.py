@@ -4,6 +4,17 @@
                              --weights-dir DIR [--variant fp8|nf4|bf16]
                              [--steps 12] [--seed 0] [--no-snapback] [--device cuda]
                              [--magic-prompt]
+                             [--lora PATH ...] [--lora-strength 0.5]
+                             [--outpaint-mask MASK.png]
+
+LoRA: ``--lora`` wraps the diffusion transformer's Linear layers (attention qkv/o, feed_forward
+w1/w2/w3, adaln_modulation) of the ai-toolkit diffusers-style safetensors with
+``base(x) + strength * (alpha/rank) * (x A^T) B^T`` — the Outpaint LoRA
+(ausboss/Ideogram-4.6-Dev-Outpaint-LoRA, rank 32 / alpha 32) runs at strength 0.5.
+``--outpaint-mask`` (white = the gray area to paint) runs Ideogram 4.6 Snapback with the
+workflow's settings (change threshold 255, blur 0, feather 24 px, shade match): the original
+pixels outside the mask are put back over the generated canvas.  Combined with a canvas padded
+with flat gray #808080 (the reference image), that is the outpainting recipe of the LoRA card.
 
 Loads the weights from ``--weights-dir`` (a local diffusers-layout folder: transformer/,
 vae/, text_encoder/, tokenizer/, scheduler/, model_index.json; the fp8/nf4 checkpoints are
@@ -16,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import time
 
@@ -39,7 +51,102 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--magic-prompt", action="store_true",
                     help="expand the prompt with the local Qwen3-VL magic-prompt LoRA (slow; bf16 weights only)")
+    ap.add_argument("--lora", action="append", default=[], metavar="PATH",
+                    help="safetensors LoRA for the diffusion transformer (ai-toolkit format); repeatable")
+    ap.add_argument("--lora-strength", dest="lora_strength", type=float, default=0.5,
+                    help="LoRA strength (default 0.5 = the Outpaint LoRA's recommended setting)")
+    ap.add_argument("--outpaint-mask", dest="outpaint_mask", default="",
+                    help="PNG mask (white = the area to paint): run Snapback with this mask after sampling")
     return ap.parse_args(argv)
+
+
+_LORA_KEY = re.compile(r"^(?:diffusion_model\.)?(.+)\.lora_(A|B)\.weight$")
+
+
+def lora_module_paths(keys) -> list[str]:
+    """Module paths targeted by a LoRA state dict (pure; ``diffusion_model.`` prefix stripped)."""
+    mods: dict[str, set] = {}
+    for k in keys:
+        m = _LORA_KEY.match(str(k))
+        if m:
+            mods.setdefault(m.group(1), set()).add(m.group(2))
+    return sorted(p for p, kinds in mods.items() if kinds == {"A", "B"})
+
+
+def _resolve_parent(root, path: str):
+    """Walk ``layers.0.attention.qkv`` from the transformer root -> (parent, attr name)."""
+    parts = path.split(".")
+    cur = root
+    for p in parts[:-1]:
+        cur = cur[int(p)] if p.isdigit() else getattr(cur, p)
+    return cur, parts[-1]
+
+
+def apply_lora_weights(transformer, state: dict, strength: float = 0.5, alpha: float | None = None) -> int:
+    """Wrap every Linear targeted by ``state`` with ``base(x) + scale * (x A^T) B^T``.
+
+    ``state`` maps safetensors keys (``diffusion_model.layers.N...lora_A/B.weight``) to tensors.
+    Returns the number of wrapped layers.  ``alpha`` defaults to the rank (ai-toolkit LoRAs are
+    saved with alpha == rank, so scale == strength).
+    """
+    import torch
+
+    class _LoraLinear(torch.nn.Module):
+        def __init__(self, base, a, b, scale: float):
+            super().__init__()
+            self.base = base
+            self.register_buffer("lora_a", a.contiguous())
+            self.register_buffer("lora_b", b.contiguous())
+            self.scale = float(scale)
+            self.in_features = int(a.shape[1])
+            self.out_features = int(b.shape[0])
+
+        def forward(self, x):
+            out = self.base(x)
+            a = self.lora_a.to(dtype=x.dtype)
+            b = self.lora_b.to(dtype=x.dtype)
+            delta = torch.nn.functional.linear(torch.nn.functional.linear(x, a), b)
+            return out + delta * self.scale
+
+    groups: dict[str, dict] = {}
+    for k, v in state.items():
+        m = _LORA_KEY.match(str(k))
+        if m:
+            groups.setdefault(m.group(1), {})[m.group(2)] = v
+    applied = 0
+    for path in sorted(groups):
+        ab = groups[path]
+        if "A" not in ab or "B" not in ab:
+            continue
+        a, b = ab["A"].detach().float(), ab["B"].detach().float()
+        try:
+            parent, name = _resolve_parent(transformer, path)
+            target = parent[int(name)] if name.isdigit() else getattr(parent, name)
+        except (AttributeError, IndexError, KeyError, TypeError):
+            print(f"[ideogram] WARN LoRA target not found: {path}", flush=True)
+            continue
+        in_f = int(getattr(target, "in_features", -1) or -1)
+        out_f = int(getattr(target, "out_features", -1) or -1)
+        if a.shape[1] != in_f or b.shape[0] != out_f:
+            print(f"[ideogram] WARN LoRA shape mismatch at {path}: A {tuple(a.shape)} B {tuple(b.shape)} "
+                  f"vs layer in={in_f} out={out_f}", flush=True)
+            continue
+        rank = int(a.shape[0])
+        scale = float(strength) * (float(alpha) if alpha is not None else float(rank)) / max(1, rank)
+        wrapper = _LoraLinear(target, a.contiguous(), b.contiguous(), scale)  # float32; cast per call
+        if name.isdigit():
+            parent[int(name)] = wrapper
+        else:
+            setattr(parent, name, wrapper)
+        applied += 1
+    return applied
+
+
+def apply_lora(transformer, lora_path: str, strength: float = 0.5, alpha: float | None = None) -> int:
+    """Load a safetensors LoRA file and wrap the transformer's layers with it."""
+    from safetensors.torch import load_file
+
+    return apply_lora_weights(transformer, load_file(lora_path), strength=strength, alpha=alpha)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -62,7 +169,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print(
         f"[ideogram] input {ref.width}x{ref.height}, variant {a.variant}, steps {a.steps}, seed {a.seed}, "
-        f"snapback {a.snapback}",
+        f"snapback {a.snapback}, lora {[os.path.basename(x) for x in a.lora] or 'none'} "
+        f"@{a.lora_strength:g}, outpaint mask {a.outpaint_mask or 'none'}",
         flush=True,
     )
 
@@ -76,6 +184,33 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR Ideogram 4.6 load failed: {type(exc).__name__}: {exc}", flush=True)
         return 3
     print(f"[ideogram] model ready in {time.time() - t0:.1f}s (device={a.device})", flush=True)
+
+    for lora_path in a.lora:
+        if not os.path.isfile(lora_path):
+            print(f"ERROR LoRA file not found: {lora_path}", flush=True)
+            return 3
+        try:
+            n = apply_lora(pipe.conditional_transformer, lora_path, strength=a.lora_strength)
+        except Exception as exc:
+            print(f"ERROR LoRA load failed ({os.path.basename(lora_path)}): {type(exc).__name__}: {exc}", flush=True)
+            return 3
+        print(f"[ideogram] LoRA {os.path.basename(lora_path)} applied to {n} layers "
+              f"(strength {a.lora_strength:g})", flush=True)
+        if n == 0:
+            print("ERROR the LoRA matched no transformer layer", flush=True)
+            return 3
+
+    outpaint_mask = None
+    if a.outpaint_mask:
+        try:
+            outpaint_mask = Image.open(a.outpaint_mask).convert("L")
+        except Exception as exc:
+            print(f"ERROR could not open outpaint mask: {exc}", flush=True)
+            return 2
+        if outpaint_mask.size != ref.size:
+            outpaint_mask = outpaint_mask.resize(ref.size, Image.NEAREST)
+        print(f"[ideogram] outpaint snapback with mask {outpaint_mask.size[0]}x{outpaint_mask.size[1]} "
+              "(change threshold 255, blur 0, feather 24 px, shade match)", flush=True)
 
     preset = PRESETS_4_6["V4_6_TURBO_12"]
     steps = int(a.steps or preset.num_steps)
@@ -105,7 +240,7 @@ def main(argv: list[str] | None = None) -> int:
                 alpha=preset.alpha,
                 seed=a.seed,
                 raise_on_caption_issues=False,
-                snapback=bool(a.snapback),
+                snapback=bool(a.snapback and outpaint_mask is None),
             )
     except Exception as exc:
         print(f"ERROR Ideogram 4.6 generation failed: {type(exc).__name__}: {exc}", flush=True)
@@ -116,6 +251,19 @@ def main(argv: list[str] | None = None) -> int:
     img = images[0].convert("RGB")
     if img.size != ref.size:
         img = img.resize(ref.size, Image.LANCZOS)
+    if outpaint_mask is not None:
+        # Ideogram 4.6 Snapback (the ComfyUI node's settings): put the original pixels outside the
+        # painted area back, blend 24 px into the new area and match its tone to the original.
+        try:
+            from ideogram4.snapback import diff_snapback
+
+            img = diff_snapback(
+                img, ref, mask=outpaint_mask, change_thr=255, blur=0, feather=24, shade_match=True,
+            )
+            print("[ideogram] outpaint snapback done", flush=True)
+        except Exception as exc:
+            print(f"ERROR outpaint snapback failed: {type(exc).__name__}: {exc}", flush=True)
+            return 5
 
     progress(0.95, "saving")
     out_dir = os.path.dirname(os.path.abspath(a.out))
