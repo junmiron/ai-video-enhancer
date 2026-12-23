@@ -7,18 +7,38 @@ AudioSR + Demucs/DeFormer stem modes) and then encodes to the chosen audio forma
 from __future__ import annotations
 
 import logging
-import shutil
 import time
 from pathlib import Path
 from typing import Callable
 
-from ..config import workspaces_dir
+from ..config import safe_rmtree, workspaces_dir
 from ..stages.encode import AUDIO_OUTPUT_FORMATS, encode_audio
 from ..stages.ingest import probe_audio_info
 from .events import JobFinished, JobStarted, StageFinished, StageStarted
 from .jobqueue import ControlToken, PipelineCancelled
 
 log = logging.getLogger(__name__)
+
+
+def audio_work_dir(src: str | Path, job_id: str) -> Path:
+    """Temp work folder for an audio job: in the SAME folder as the original file.
+
+    The enhanced audio (``audio_enhanced.flac`` / the engine's ``enhanced.wav`` + stems) is
+    written here next to the original; the final encoded result lands beside the original too
+    (``<stem>_enhanced.<fmt>``) and this work folder is removed when the job ends. Falls back
+    to the AppData workspaces folder when the source folder is not writable.
+    """
+    src = Path(src)
+    cand = src.with_name(f"{src.stem}_aive_tmp")
+    try:
+        if cand.exists():
+            safe_rmtree(cand)
+        cand.mkdir(parents=True, exist_ok=False)
+        return cand
+    except OSError:
+        w = workspaces_dir() / job_id
+        w.mkdir(parents=True, exist_ok=True)
+        return w
 
 
 def run_audio_pipeline(
@@ -47,8 +67,8 @@ def run_audio_pipeline(
         Path(input_path).name, info.codec, info.sample_rate, info.channels, info.bitrate_kbps, info.duration_s,
     )
 
-    work = workspaces_dir() / job_id
-    work.mkdir(parents=True, exist_ok=True)
+    work = audio_work_dir(input_path, job_id)
+    log.info("Audio work folder: %s", work)
     try:
         if control.cancelled:
             raise PipelineCancelled()
@@ -85,7 +105,7 @@ def run_audio_pipeline(
         raise
     finally:
         if not getattr(cfg, "keep_workspace", False):
-            shutil.rmtree(work, ignore_errors=True)  # best effort
+            safe_rmtree(work)  # temp folder cleared (Windows may hold files for a moment)
 
     elapsed = time.time() - t0
     result = {

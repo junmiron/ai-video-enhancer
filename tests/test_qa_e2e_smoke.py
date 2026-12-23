@@ -15,7 +15,7 @@ import shutil
 import uuid
 from pathlib import Path
 
-from aive.config import workspaces_dir
+from aive.config import reports_dir, workspaces_dir
 from aive.core.events import JobFinished
 from aive.core.orchestrator import PipelineConfig, run_pipeline
 
@@ -24,6 +24,7 @@ def test_run_pipeline_qa_smoke(static_clip: str, tmp_path: Path):
     job_id = f"m4-smoke-{uuid.uuid4().hex[:8]}"
     out = tmp_path / "out.mp4"
     ws = workspaces_dir() / job_id
+    rdir = reports_dir() / job_id
 
     events: list = []
     cfg = PipelineConfig(
@@ -65,12 +66,17 @@ def test_run_pipeline_qa_smoke(static_clip: str, tmp_path: Path):
             f"repair did not improve the metric: {deltas[:3]}"
         )
 
-        # JSON + PNG report files exported to the workspace dir.
-        jpath = ws / "artifact-report.json"
-        ppath = ws / "artifact-report.png"
+        # JSON + PNG report files are exported to the persistent reports dir (not the temp
+        # workspace, which is cleared when the job ends).
+        jpath = rdir / "artifact-report.json"
+        ppath = rdir / "artifact-report.png"
         assert jpath.exists(), f"missing {jpath}"
         assert ppath.exists(), f"missing {ppath}"
+        assert Path(result["report_files"]["json"]) == jpath
+        assert Path(result["report_files"]["png"]) == ppath
         data = json.loads(jpath.read_text(encoding="utf-8"))
         assert data["num_frames"] == 30
+        assert not ws.exists(), "temp workspace must be cleared after the job"
     finally:
         shutil.rmtree(ws, ignore_errors=True)
+        shutil.rmtree(rdir, ignore_errors=True)

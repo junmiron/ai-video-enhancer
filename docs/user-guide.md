@@ -124,6 +124,22 @@ opens the **Preview** page with the before/after split view.
 > `AIVE_IDEOGRAM_VARIANT=nf4` for the nf4 weights). Without the login the job stops with
 > a hint telling you exactly this. The bf16 repo (38 GB) does not fit a 32 GB GPU.
 
+### Temp files
+
+Everything temporary is removed when a job ends (success, failure or cancel):
+
+| Job | Temp folder | Cleared |
+|---|---|---|
+| **Audio** (Audio tab) | `<folder of the original>/<name>_aive_tmp/` — the enhanced audio (`audio_enhanced.flac`, the stem engine's `enhanced.wav` + `stems/`) is generated **next to the original file**; the final `<name>_enhanced.<fmt>` lands in the same folder | when the job ends |
+| **Video** | `%APPDATA%\ai-video-enhancer\workspaces\<job id>\` — lossless segment chunks, spools, the enhanced audio track (deleted right after it is muxed into the final encode) | when the job ends |
+| **Image** | system temp (`aive_ideogram_*`, only for the Ideogram 4.6 step) | when the step ends |
+
+Artifact-QA reports are **not** temp: they are kept in
+`%APPDATA%\ai-video-enhancer\reports\<job id>\artifact-report.json / .png`. If the app is
+killed mid-job, the workspace folder it left behind is cleared at the next start (folders
+touched in the last 10 minutes are skipped in case another instance is running). Turn on
+*Keep lossless workspace chunks* (Advanced) to keep a workspace.
+
 ## Presets
 
 Presets set sensible defaults for a content type; every field stays overridable in
@@ -251,7 +267,9 @@ here never loses your enhanced video).
 ### Advanced
 - **Scene-cut detection** — never interpolate across a cut (always on in practice;
   interpolation runs per scene segment).
-- **Keep lossless workspace chunks after success** — debugging aid; off by default.
+- **Keep lossless workspace chunks** — debugging aid; off by default. When off, a job's temp
+  workspace is deleted the moment the job ends (success, failure or cancel) and leftovers from a
+  killed app are cleared at the next start (see *Temp files* below).
 - **Stage order**: *Interpolate → Upscale* (fast, TAS-proven for anime) or
   *Upscale → Interpolate* (max motion detail on live action; slower and more VRAM).
 - **Inference engine** (Hardware Acceleration group): *Auto* (TensorRT where an
@@ -465,7 +483,7 @@ because they are gated on Hugging Face (licence acceptance + token).
 | *Out of memory* on a job | Lower the resolution target, use a smaller model (Cyte V1 / RIFE Lite), or free VRAM. The app fails the job with a clear message rather than corrupting output. |
 | *ffmpeg not found* error when a job starts | Bundled builds ship FFmpeg in an `ffmpeg\` folder next to the exe — keep it together with `_internal\` if you move things around. Running from source: install a full build (`winget install Gyan.FFmpeg`) or drop `ffmpeg.exe` + `ffprobe.exe` into `tools\ffmpeg\`. |
 | Model download failure | The downloader retries 3× with backoff and falls back to mirrors; persistent failures are usually network-side. Delete the partial file under `%LOCALAPPDATA%\ai-video-enhancer\models\` and retry. |
-| *Disk full* mid-run | The job fails cleanly; nothing is left half-written in your output location (lossless workspace chunks may remain if you enabled "keep workspace"). |
+| *Disk full* mid-run | The job fails cleanly; nothing is left half-written in your output location and the temp workspace is cleared (it stays only if you enabled *Keep lossless workspace chunks*). |
 | Job cancelled | Safe at any point — finished jobs are untouched. Re-queue the video to run it again. |
 | Report shows many findings on a flat/texture-less clip | Known calibration note: very flat synthetic content (solid colors, in-place motion) can over-trigger temporal detectors. On real anime episodes the defaults are well calibrated; lower the sensitivity sliders if you want fewer flags. |
 

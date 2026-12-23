@@ -151,4 +151,6 @@ class CheckpointStore:
         return out
 
     def clear(self) -> None:
-        shutil.rmtree(self.dir, ignore_errors=True)
+        from ..config import safe_rmtree
+
+        safe_rmtree(self.dir)

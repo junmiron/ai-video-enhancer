@@ -239,6 +239,30 @@ def hf_files(engine: str, repo: str, files: list[str], local_dir: Path, revision
     run([str(venv_python(engine)), "-c", code], cwd=local_dir if local_dir.exists() else None)
 
 
+def _dotenv_token() -> str | None:
+    """HF_TOKEN from the project's uncommitted .env file (used for gated repos), if present."""
+    envf = REPO_ROOT / ".env"
+    if not envf.is_file():
+        return None
+    try:
+        lines = envf.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        key = key.strip()
+        if key.startswith("export "):
+            key = key[len("export "):].strip()
+        if key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HUGGINGFACE_HUB_TOKEN"):
+            val = val.strip().strip('"').strip("'")
+            if val:
+                return val
+    return None
+
+
 # -- engine installers ----------------------------------------------------------
 
 
@@ -453,6 +477,8 @@ def install_ideogram(with_weights: bool) -> None:
         [str(vp), "-c", "from huggingface_hub import get_token; print(get_token() or '')"],
         capture_output=True, text=True, env=uv_env(),
     ).stdout.strip()
+    if not tok:
+        tok = _dotenv_token() or ""  # the project's uncommitted .env may carry HF_TOKEN
     if not tok:
         raise SystemExit(
             "Ideogram 4.6 weights are gated on Hugging Face: accept the licence at "

@@ -233,7 +233,10 @@ and toggles stay unchanged:
 run_image_pipeline`, everything else → the video pipeline (unchanged).
 
 - **Audio-only** (`audio_pipeline.py`): `probe_audio_info()` (codec, sample rate,
-  channels, bitrate, duration); optional `enhance_audio(..., container="mkv")`
+  channels, bitrate, duration); the job's temp work folder is **next to the source**
+  (`audio_work_dir()` → `<src_dir>/<stem>_aive_tmp/`, so the enhanced intermediate is
+  generated in the same folder as the original; falls back to `workspaces/<job>`
+  when the source folder is not writable); optional `enhance_audio(out_base=work/"audio_enhanced", container="mkv")`
   (existing FFmpeg / AudioSR / Demucs-DeFormer chain, FLAC 48 kHz intermediate);
   `encode_audio(src, out, fmt)` → m4a (AAC 256k) | flac | wav (pcm_s24le) | mp3
   (320k) | opus (192k). Events: `audio` stage → `encode` stage. Settings
@@ -254,6 +257,14 @@ run_image_pipeline`, everything else → the video pipeline (unchanged).
   widescreen → upscale (frame models, per-frame engines, SDXL HiRes Fix) → face →
   QA; each stage's output dims folded via `output_dims()`; `encode_image()` →
   PNG / JPEG (q, 4:4:4) / WebP. Settings `image_output_format`, `image_quality`.
+- **Workspace lifecycle**: the video job's workspace (`workspaces_dir()/<job_id>`:
+  chunks, spools, the enhanced-audio temp) is removed at the end of the job — success,
+  failure and cancel alike (`CheckpointStore.clear()` → `safe_rmtree`, retries for
+  Windows file locks) unless `keep_workspace`; the audio pipeline deletes its work
+  folder in `finally`; `purge_workspaces(keep, min_age_s=600)` runs in
+  `run_gui.main()` at start-up to clear leftovers of killed runs (fresh folders and
+  `keep_workspace` are respected). Artifact reports go to `reports_dir()/<job_id>/`
+  (`%APPDATA%\ai-video-enhancer\reports`), not to the temp workspace.
   The `ideogram_*` PipelineConfig fields are in `_NON_CONTENT_FIELDS` (video jobs
   ignore them; they never invalidate video resume). Image jobs finish on the
   **Preview** page in image mode: `PreviewPage.set_image_job(src, out)` shows the

@@ -45,3 +45,6 @@ engines/apps/
 engines/python/
 engines/cache/
 engines/helpers/__pycache__/
+
+# local secrets (HF_TOKEN for the gated Ideogram 4.6 weights) -- never commit
+.env

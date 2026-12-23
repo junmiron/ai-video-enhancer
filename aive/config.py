@@ -219,6 +219,72 @@ def workspaces_dir() -> Path:
     return p
 
 
+def reports_dir() -> Path:
+    """Persistent artifact-report exports (small json/png files; NOT a temp workspace)."""
+    p = data_dir() / "reports"
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+    except (PermissionError, OSError):
+        pass
+    return p
+
+
+def safe_rmtree(path: str | os.PathLike, retries: int = 4, delay: float = 0.3) -> bool:
+    """shutil.rmtree that retries (Windows keeps files locked briefly after an engine exits)."""
+    import shutil
+    import time
+
+    p = Path(path)
+    for attempt in range(max(1, retries)):
+        if not p.exists():
+            return True
+        shutil.rmtree(p, ignore_errors=True)
+        if not p.exists():
+            return True
+        if attempt + 1 < retries:
+            time.sleep(delay)
+    return not p.exists()
+
+
+def purge_workspaces(keep: bool = False, min_age_s: float = 0.0) -> int:
+    """Delete leftover job workspaces (temp chunks, enhanced-audio temp). Returns how many.
+
+    Called at app start-up to clear folders left behind by killed / crashed runs. A folder is
+    kept while the ``keep_workspace`` setting is on, and when it was touched less than
+    ``min_age_s`` seconds ago (another instance may still be using it).
+    """
+    import time
+
+    if keep:
+        return 0
+    root = workspaces_dir()
+    removed = 0
+    now = time.time()
+    try:
+        children = list(root.iterdir())
+    except OSError:
+        return 0
+    for child in children:
+        if child.name == ".write_test":
+            continue
+        try:
+            age = now - child.stat().st_mtime
+        except OSError:
+            continue
+        if age < min_age_s:
+            continue
+        if child.is_dir():
+            if safe_rmtree(child):
+                removed += 1
+        else:
+            try:
+                child.unlink()
+                removed += 1
+            except OSError:
+                pass
+    return removed
+
+
 def _settings_path(path: str | os.PathLike | None = None) -> Path:
     if path is not None:
         return Path(path)

@@ -50,6 +50,24 @@ def main() -> int:
     from aive.ui.theme import apply_theme
 
     setup_logging("INFO")
+    # Clear leftover job workspaces (temp chunks / enhanced-audio temp) from killed or crashed
+    # runs. Folders touched in the last 10 minutes are skipped (another instance may use them),
+    # and nothing is removed while "Keep lossless workspace chunks" is on.
+    try:
+        import logging
+
+        from aive.config import load_settings, purge_workspaces
+
+        _startup_log = logging.getLogger("aive.startup")
+        _removed = purge_workspaces(
+            keep=bool(getattr(load_settings(), "keep_workspace", False)), min_age_s=600.0
+        )
+        if _removed:
+            _startup_log.info("Cleared %d stale workspace folder(s)", _removed)
+    except Exception as exc:  # cleanup must never stop the GUI from opening
+        import logging
+
+        logging.getLogger("aive.startup").warning("Workspace cleanup skipped: %s", exc)
     app = QApplication(sys.argv)
     app.setApplicationName(APP_DISPLAY)
     apply_theme(app)

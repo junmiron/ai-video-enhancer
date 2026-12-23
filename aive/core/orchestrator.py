@@ -17,7 +17,7 @@ from typing import Callable, Iterator
 
 import numpy as np
 
-from ..config import Settings, workspaces_dir
+from ..config import Settings, reports_dir, workspaces_dir
 from ..stages.encode import concat_encode, encode_lossless
 from ..stages.ingest import MediaInfo, decode_frames, probe
 from ..stages.interpolate.gapplan import estimate_output_frames  # pure Python, no torch
@@ -932,6 +932,8 @@ def run_pipeline(
         for sp in spools:
             sp.close()
         _release_stages(stages)
+        if not cfg.keep_workspace:
+            store.clear()  # no temp leftovers (chunks, enhanced-audio temp) after a cancel
         log.warning("Pipeline cancelled by user.")
         raise
     except Exception as exc:
@@ -940,6 +942,8 @@ def run_pipeline(
         for sp in spools:
             sp.close()
         _release_stages(stages)
+        if not cfg.keep_workspace:
+            store.clear()  # no temp leftovers (chunks, enhanced-audio temp) after a failure
         log.warning("Unloading stages after pipeline error: %s", exc)
         _emit(ErrorEvent(message=str(exc)))
         raise
@@ -963,6 +967,8 @@ def run_pipeline(
                 control=control,
             )
         except PipelineCancelled:
+            if not cfg.keep_workspace:
+                store.clear()
             log.warning("Depth pass cancelled by user (enhanced output is complete).")
             raise
         except Exception as exc:
@@ -996,7 +1002,11 @@ def run_pipeline(
         try:
             from ..stages.qa.report import save_report
 
-            saved = save_report(qa_stage.report, workspaces_dir() / job_id, base_name="artifact-report")
+            # Reports live in the persistent reports/ folder, not in the temp workspace
+            # (the workspace is cleared at the end of every job).
+            report_dir = reports_dir() / job_id
+            report_dir.mkdir(parents=True, exist_ok=True)
+            saved = save_report(qa_stage.report, report_dir, base_name="artifact-report")
             result["report_files"] = saved
             log.info("Artifact report written: %s", saved)
         except Exception as exc:  # never fail the job over a report export
