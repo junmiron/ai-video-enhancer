@@ -48,6 +48,11 @@ def _quant_config(torch, quant: str):
         return None
     from diffusers import PipelineQuantizationConfig
 
+    # Critical layers stay in bfloat16: NF4 on transformer_blocks.0.img_mod (the timestep
+    # modulation of the first block) and proj_out destroys the output (noisy/mottled images).
+    # Same skip list as the pre-quantized reference build (toandev/Qwen-Image-Edit-2511-4bit).
+    # Also note: the HF discussion on Qwen-Image-Edit says "you have to skip the
+    # transformer_blocks.0.img_mod layer or you will get degradation".
     return PipelineQuantizationConfig(
         quant_backend="bitsandbytes_4bit",
         quant_kwargs={
@@ -55,7 +60,8 @@ def _quant_config(torch, quant: str):
             "bnb_4bit_quant_type": "nf4",
             "bnb_4bit_compute_dtype": torch.bfloat16,
             "bnb_4bit_use_double_quant": True,
-            "llm_int8_enable_fp32_cpu_offload": True,
+            "llm_int8_enable_fp32_cpu_offload": False,
+            "llm_int8_skip_modules": ["transformer_blocks.0.img_mod", "proj_out"],
         },
         components_to_quantize=["transformer"],
     )

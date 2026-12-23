@@ -280,6 +280,11 @@ run_image_pipeline`, everything else → the video pipeline (unchanged).
     input size; cancel/timeout kill the helper tree). Events `stage="qwen_edit"`. Weights setup:
     `python engines/setup_engines.py qwen` (listed in `engines/setup_engines.py` `ENGINES`,
     `install_qwen`, `engine_ready("qwen")`). `qwen_edit_hint()` names the setup command.
+    Quantization: `llm_int8_skip_modules = ["transformer_blocks.0.img_mod", "proj_out"]` keeps
+    those critical layers in bf16 (NF4 on them yields noisy/mottled edits). Measured on the
+    RTX 5090 (NF4, 1024×768, 40 steps, true CFG 4.0): ~28.6 s load warm / ~99 s cold + 128.5 s
+    sampling (~2.8 s/step, two transformer passes per step for true CFG), 166 s whole image job,
+    peak VRAM 18,255 MiB.
   - Both engines share `aive.stages.ideogram._run_helper(cmd, control, timeout, what,
     engine, tag)` (progress streaming, cancel/timeout kill tree). The UI group
     `GROUP_IDEOGRAM` = "AI image edit (Ideogram 4.6 / Qwen-Image-Edit 2511)" holds the **Model**

@@ -162,7 +162,15 @@ the helper scripts always run from the app's own `engines/helpers/`.)
   (~12 GB) take the GPU one at a time. diffusers 0.43 `QwenImageEditPlusPipeline` generates at
   the input aspect ratio at ~1 MP (`calculate_dimensions(1024*1024, aspect)`, multiples of 16) —
   the helper resizes the result back to the input size. Weights: `python engines/setup_engines.py
-  qwen` (public, no token).
+  qwen` (public, no token; the text encoder is SHARDED — `text_encoder/*.json` +
+  `text_encoder/model*.safetensors`; a plain `text_encoder/model.safetensors` pattern matches
+  nothing and silently skips 16.6 GB). **`llm_int8_skip_modules = ["transformer_blocks.0.img_mod",
+  "proj_out"]` is mandatory**: NF4 on those layers turns every edit into mottled noise (the
+  pre-quantized community build `toandev/Qwen-Image-Edit-2511-4bit` uses the same skip list).
+  Measured RTX 5090 (NF4, 1024x768 photo -> 1024x768, 40 steps, true_cfg_scale 4.0, seed 0):
+  ~28.6 s load (warm disk; ~99 s cold) + 128.5 s sampling (~2.8 s/step, true CFG = 2 transformer
+  passes per step + VAE), 166 s whole image job, peak VRAM 18,255 MiB. Output is clean and
+  follows the prompt (lake photo -> orange sunset sky, composition kept).
 - **DeFormer** (facebook/DeFormer, `deformer` 1.0.0 from GitHub @ `4799017`) is an
   alternative separator for the same audio modes: 12 instrument stems
   (drums, bass, vocals, piano, ac_guitar, e_guitar, wind, pitched_perc, keys,

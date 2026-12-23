@@ -105,6 +105,37 @@ def test_helper_defaults_and_args():
     assert a2.steps == 20 and a2.guidance == 2.5 and a2.quant == "bf16" and a2.seed == 9
 
 
+def test_helper_quant_config_keeps_critical_layers_in_bf16(monkeypatch):
+    """NF4 on the whole transformer produced noisy/mottled edits: transformer_blocks.0.img_mod and
+    proj_out must stay bf16 (same skip list as the pre-quantized community 4-bit build)."""
+    import sys
+    import types
+
+    h = _load_helper()
+    seen = {}
+
+    class FakePQConfig:
+        def __init__(self, **kw):
+            seen.update(kw)
+
+    fake = types.ModuleType("diffusers")
+    fake.PipelineQuantizationConfig = FakePQConfig
+    monkeypatch.setitem(sys.modules, "diffusers", fake)
+
+    class FakeTorch:
+        bfloat16 = "bf16"
+
+    cfg = h._quant_config(FakeTorch(), "nf4")
+    assert isinstance(cfg, FakePQConfig)
+    assert seen["quant_backend"] == "bitsandbytes_4bit"
+    assert seen["components_to_quantize"] == ["transformer"]
+    kw = seen["quant_kwargs"]
+    assert kw["load_in_4bit"] is True and kw["bnb_4bit_quant_type"] == "nf4"
+    assert kw["bnb_4bit_compute_dtype"] == "bf16" and kw["bnb_4bit_use_double_quant"] is True
+    assert kw["llm_int8_skip_modules"] == ["transformer_blocks.0.img_mod", "proj_out"]
+    assert h._quant_config(FakeTorch(), "bf16") is None
+
+
 def test_qwen_edit_validates_and_runs_the_helper(monkeypatch, tmp_path):
     monkeypatch.setenv("AIVE_ENGINES_DIR", str(tmp_path / "engines"))
     frame = np.full((64, 96, 3), 100, dtype=np.uint8)

@@ -126,6 +126,11 @@ finishes the app opens the **Preview** page with the before/after split view.
   transformer is loaded as **4-bit NF4** and the components (text encoder → transformer → VAE)
   share the GPU one at a time. The *Variant* and *Snapback* controls belong to Ideogram and
   grey out for Qwen. Setup: `python engines/setup_engines.py qwen` (public weights, no login).
+  Measured on the RTX 5090 (NF4 transformer, 1024×768 → 1024×768, 40 steps, true CFG 4.0):
+  **~30 s load (warm disk) + ~128 s sampling** (≈2.8 s/step, 40 steps take two transformer passes
+  each because of true CFG), 166 s for the whole image job, **peak VRAM ≈ 18 GB**; the first
+  cold run loaded the 54 GB in ~99 s. The critical layers (`transformer_blocks.0.img_mod`,
+  `proj_out`) are kept in bfloat16 — quantizing them to NF4 destroys the output (noisy images).
 
 > Speed on the RTX 5090 (fp8, 768×512, 12 steps): about **3 minutes per image** — ~2.5 min
 > loading the 17 GB of weights + ~20 s generating — peak VRAM ≈ 23 GB. The model is loaded

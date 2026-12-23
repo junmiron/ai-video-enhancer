@@ -141,9 +141,10 @@ QWEN_EDIT_PATTERNS = (
     "transformer/config.json",
     "transformer/diffusion_pytorch_model.safetensors.index.json",
     "transformer/diffusion_pytorch_model-0000*.safetensors",
-    "text_encoder/config.json",
-    "text_encoder/generation_config.json",
-    "text_encoder/model.safetensors",
+    "text_encoder/*.json",
+    # the text encoder is SHARDED (model.safetensors.index.json + model-0000N-of-00004.safetensors):
+    # a plain "text_encoder/model.safetensors" pattern matches nothing and silently skips 16.6 GB
+    "text_encoder/model*.safetensors",
     "tokenizer/*",
     "processor/*",
     "vae/config.json",
@@ -625,7 +626,11 @@ def engine_ready(engine: str) -> bool:
             (sp / "diffusers").exists()
             and (w / "model_index.json").is_file()
             and (w / "transformer" / "config.json").is_file()
-            and (w / "text_encoder" / "model.safetensors").is_file()
+            and (
+                (w / "text_encoder" / "model.safetensors.index.json").is_file()
+                or (w / "text_encoder" / "model.safetensors").is_file()
+            )
+            and any((w / "text_encoder").glob("model*.safetensors"))
             and (w / "vae" / "diffusion_pytorch_model.safetensors").is_file()
         )
     if engine == "audio":

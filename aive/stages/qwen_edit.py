@@ -57,7 +57,11 @@ def qwen_edit_installed() -> bool:
     return (
         (w / "model_index.json").is_file()
         and (w / "transformer" / "config.json").is_file()
-        and (w / "text_encoder" / "model.safetensors").is_file()
+        and (
+            (w / "text_encoder" / "model.safetensors.index.json").is_file()
+            or (w / "text_encoder" / "model.safetensors").is_file()
+        )
+        and any((w / "text_encoder").glob("model*.safetensors"))
         and (w / "vae" / "diffusion_pytorch_model.safetensors").is_file()
     )
 
