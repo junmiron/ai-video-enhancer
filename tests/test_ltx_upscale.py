@@ -49,6 +49,34 @@ def test_defaults_and_settings_to_upscale_config():
         assert other.content_fingerprint() != base.content_fingerprint(), field
 
 
+def test_ltx_enabled_checkbox_is_an_upscale_pass():
+    """'Enable LTX-2.5 Refine Details pass' = the ltx25_x2 pass (alone or appended), never duplicated."""
+    from aive.config import DEFAULTS, Settings
+    from aive.core.orchestrator import PipelineConfig
+
+    assert DEFAULTS["ltx_enabled"] is False and DEFAULTS["ltx_scale"] == 2
+    # nothing enabled -> no upscale config at all
+    assert PipelineConfig.from_settings(Settings()).upscale_config() is None
+
+    # LTX alone: one pass, the model defaults to refine details, scale from ltx_scale
+    pc = PipelineConfig.from_settings(Settings(ltx_enabled=True))
+    assert pc.ltx_enabled is True
+    uc = pc.upscale_config()
+    assert uc is not None and [(p.model, p.scale) for p in uc.passes] == [("ltx25_x2", 2)]
+    pc1 = PipelineConfig.from_settings(Settings(ltx_enabled=True, ltx_scale=1))
+    assert [(p.model, p.scale) for p in pc1.upscale_config().passes] == [("ltx25_x2", 1)]
+
+    # SR + LTX: SR pass first, LTX appended; then SDXL last
+    pc2 = PipelineConfig.from_settings(Settings(sr_enabled=True, sr_model="realesrgan_x2", sr_scale=2,
+                                                ltx_enabled=True, sdxl_hires_enabled=True))
+    assert [(p.model, p.scale) for p in pc2.upscale_config().passes] == [
+        ("realesrgan_x2", 2), ("ltx25_x2", 2), ("sdxl_hires_x2", 1)]
+
+    # ltx25_x2 already picked as Pass 1 + checkbox on -> single LTX pass (no duplicate)
+    pc3 = PipelineConfig.from_settings(Settings(sr_enabled=True, sr_model="ltx25_x2", sr_scale=2, ltx_enabled=True))
+    assert [(p.model, p.scale) for p in pc3.upscale_config().passes] == [("ltx25_x2", 2)]
+
+
 # -- helper CLI ---------------------------------------------------------------------
 
 
@@ -185,10 +213,19 @@ def test_settings_page_ltx_group_gating_and_round_trip(qapp):
     sp = SettingsPage(scroll=False)
     assert GROUP_LTX in sp.group_titles()
 
+    # default: not enabled anywhere -> the LTX options are greyed out (nothing runs)
     sp.load(Settings())
+    assert sp.ltx_cb.isChecked() is False
+    assert not sp.ltx_mode_combo.isEnabled() and not sp.ltx_prompt_edit.isEnabled()
+    assert not sp.ltx_gentle_cb.isEnabled() and not sp.ltx_scale_combo.isEnabled()
+
+    # ticking the LTX checkbox activates the group
+    sp.ltx_cb.setChecked(True)
+    assert sp.ltx_mode_combo.isEnabled() and sp.ltx_prompt_edit.isEnabled()
+    assert sp.ltx_scale_combo.isEnabled()
+    assert sp.ltx_gentle_cb.isEnabled() and sp.ltx_window_spin.isEnabled() and sp.ltx_tiles_spin.isEnabled()
     assert sp.ltx_mode_combo.currentData() == "refine"
     assert sp.ltx_gentle_cb.isChecked() and sp.ltx_window_spin.value() == 97 and sp.ltx_tiles_spin.value() == 0
-    assert sp.ltx_gentle_cb.isEnabled() and sp.ltx_window_spin.isEnabled() and sp.ltx_tiles_spin.isEnabled()
 
     sp.ltx_mode_combo.setCurrentIndex(sp.ltx_mode_combo.findData("pixel"))
     assert not sp.ltx_gentle_cb.isEnabled() and not sp.ltx_window_spin.isEnabled()
@@ -196,13 +233,25 @@ def test_settings_page_ltx_group_gating_and_round_trip(qapp):
     sp.ltx_mode_combo.setCurrentIndex(sp.ltx_mode_combo.findData("refine"))
     assert sp.ltx_gentle_cb.isEnabled()
 
-    sp.load(Settings(ltx_upscale_mode="pixel", ltx_refine_prompt="crisp fine grain",
+    # unticking it greys the group again; picking ltx25_x2 as Pass 1 model activates it instead
+    sp.ltx_cb.setChecked(False)
+    assert not sp.ltx_mode_combo.isEnabled()
+    sp.sr_cb.setChecked(True)
+    sp.sr_combo.setCurrentIndex(sp.sr_combo.findData("ltx25_x2"))
+    assert sp.ltx_mode_combo.isEnabled() and sp.ltx_prompt_edit.isEnabled() and sp.ltx_gentle_cb.isEnabled()
+    assert sp.collect()["ltx_enabled"] is False  # the checkbox stays off; the resolved pass comes from sr_passes
+    sp.sr_cb.setChecked(False)
+    assert not sp.ltx_mode_combo.isEnabled()
+
+    sp.load(Settings(ltx_enabled=True, ltx_scale=1, ltx_upscale_mode="pixel", ltx_refine_prompt="crisp fine grain",
                      ltx_refine_gentle=False, ltx_refine_window=65, ltx_refine_tiles=4))
-    assert sp.ltx_mode_combo.currentData() == "pixel"
+    assert sp.ltx_cb.isChecked() is True and sp.ltx_scale_combo.currentData() == 1
+    assert sp.ltx_mode_combo.isEnabled() and sp.ltx_mode_combo.currentData() == "pixel"
     assert sp.ltx_prompt_edit.text() == "crisp fine grain"
     assert sp.ltx_gentle_cb.isChecked() is False
     assert sp.ltx_window_spin.value() == 65 and sp.ltx_tiles_spin.value() == 4
     d = sp.collect()
+    assert d["ltx_enabled"] is True and d["ltx_scale"] == 1
     assert d["ltx_upscale_mode"] == "pixel" and d["ltx_refine_prompt"] == "crisp fine grain"
     assert d["ltx_refine_gentle"] is False and d["ltx_refine_window"] == 65 and d["ltx_refine_tiles"] == 4
     sp.deleteLater()

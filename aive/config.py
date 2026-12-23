@@ -97,6 +97,8 @@ class Settings:
     ltx_refine_gentle: bool = True  # start from the source latents, 3 steps (closest to the source)
     ltx_refine_window: int = 97  # refiner temporal window in frames (49..121, step 8)
     ltx_refine_tiles: int = 0  # tiles per model call (0 = auto from free VRAM, max 16)
+    ltx_enabled: bool = False  # add the LTX-2.5 pass (model ltx25_x2) after the upscale passes (or alone)
+    ltx_scale: int = 2  # 1 = detail only (same size; refined at 2x, then Lanczos down), 2 = x2
     # Ideogram 4.6 dev (ideogram-ai/Ideogram-4.6-dev) AI image edit — Image-tab jobs only; runs
     # BEFORE upscale/face. Weights are gated on Hugging Face (hf auth login) + non-commercial licence.
     ideogram_enabled: bool = False

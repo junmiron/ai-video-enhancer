@@ -65,7 +65,7 @@ GROUP_DEPTH = "Depth map & 2D-to-3D Stereoscopy"
 GROUP_OUTPUT = "Output"
 GROUP_IMAGE_OUTPUT = "Image output"
 GROUP_IDEOGRAM = "Ideogram 4.6 AI edit"
-GROUP_LTX = "LTX-2.5 video upscale (Refine Details IC-LoRA)"
+GROUP_LTX = "LTX-2.5 video upscale"
 GROUP_AUDIO = "Audio enhancement (denoise / 48 kHz / loudness / Demucs + AudioSR)"
 GROUP_ADVANCED = "Advanced"
 GROUP_BACKEND = "Hardware Acceleration & Inference Backend"
@@ -205,6 +205,25 @@ class SettingsPage(QWidget):
 
         # -- LTX-2.5 video upscale (Refine Details IC-LoRA) ----------------------
         g, gl = _group(GROUP_LTX)
+        ltx_r0 = QHBoxLayout()
+        self.ltx_cb = QCheckBox("Enable LTX-2.5 video upscale pass")
+        self.ltx_cb.setToolTip(
+            "Adds the LTX-2.5 model 'ltx25_x2' as an upscale pass: it runs after the AI-upscale passes, or alone "
+            "when 'Enable AI upscaling' is off. Same as selecting 'LTX-2.5 x2' as Pass 1 Model — either way the "
+            "options below (Mode, Gentle, Style prompt, Window, Tiles) apply to that pass."
+        )
+        ltx_r0.addWidget(self.ltx_cb)
+        ltx_r0.addWidget(QLabel("Scale:"))
+        self.ltx_scale_combo = QComboBox()
+        self.ltx_scale_combo.addItem("1× (detail only)", 1)
+        self.ltx_scale_combo.addItem("2×", 2)
+        self.ltx_scale_combo.setToolTip(
+            "1× keeps the resolution (refined at 2x, then Lanczos-resized back = pure detail pass); 2× upscales."
+        )
+        ltx_r0.addWidget(self.ltx_scale_combo)
+        ltx_r0.addStretch(1)
+        gl.addLayout(ltx_r0)
+
         ltx_r1 = QHBoxLayout()
         self.ltx_mode_lbl = QLabel("Mode:")
         ltx_r1.addWidget(self.ltx_mode_lbl)
@@ -1072,7 +1091,7 @@ class SettingsPage(QWidget):
             self.audio_mode_combo, self.audio_denoise_combo,
             self.audio_sr_model_combo, self.audio_sr_steps_combo, self.audio_separator_combo,
             self.audio_overtone_variant_combo, self.audio_overtone_steps_combo,
-            self.ideogram_variant_combo, self.ltx_mode_combo,
+            self.ideogram_variant_combo, self.ltx_mode_combo, self.ltx_scale_combo,
         ):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
         for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin,
@@ -1089,6 +1108,7 @@ class SettingsPage(QWidget):
             self.face_cb, self.hdr_cb, self.audio_enh_cb,
             self.opt_flow_cb, self.preclean_cb, self.deflicker_cb, self.grain_cb, self.face_temporal_cb,
             self.sdxl_hires_cb, self.ideogram_cb, self.ideogram_snapback_cb, self.ltx_gentle_cb,
+            self.ltx_cb,
         ):
             w.toggled.connect(self._on_change)
         for rb in (self.mode_auto, self.mode_detect, self.mode_manual):
@@ -1425,6 +1445,8 @@ class SettingsPage(QWidget):
             self.ideogram_steps_spin.setValue(int(getattr(s, "ideogram_steps", 12) or 12))
             self.ideogram_seed_spin.setValue(int(getattr(s, "ideogram_seed", 0) or 0))
             self.ideogram_snapback_cb.setChecked(bool(getattr(s, "ideogram_snapback", True)))
+            self.ltx_cb.setChecked(bool(getattr(s, "ltx_enabled", False)))
+            self._set_combo_by_data(self.ltx_scale_combo, int(getattr(s, "ltx_scale", 2) or 2))
             self._set_combo_by_data(self.ltx_mode_combo, getattr(s, "ltx_upscale_mode", "refine"))
             _ltx_prompt = str(getattr(s, "ltx_refine_prompt", "") or "")
             if self.ltx_prompt_edit.text() != _ltx_prompt:
@@ -1480,6 +1502,8 @@ class SettingsPage(QWidget):
             "ideogram_steps": int(self.ideogram_steps_spin.value()),
             "ideogram_seed": int(self.ideogram_seed_spin.value()),
             "ideogram_snapback": bool(self.ideogram_snapback_cb.isChecked()),
+            "ltx_enabled": bool(self.ltx_cb.isChecked()),
+            "ltx_scale": int(self.ltx_scale_combo.currentData() or 2),
             "ltx_upscale_mode": self.ltx_mode_combo.currentData() or "refine",
             "ltx_refine_prompt": self.ltx_prompt_edit.text().strip(),
             "ltx_refine_gentle": bool(self.ltx_gentle_cb.isChecked()),
@@ -1576,21 +1600,37 @@ class SettingsPage(QWidget):
         self._src = info
         self._update_estimate()
 
+    @staticmethod
+    def _effective_scale(d: dict) -> int:
+        """Output scale of the selected upscale passes (AI upscale passes, LTX pass, SDXL pass)."""
+        scale = 1.0
+        models: list[str] = []
+        if d.get("sr_enabled"):
+            passes = d.get("sr_passes") or [{"model": d.get("sr_model"), "scale": d.get("sr_scale")}]
+            for p in passes:
+                models.append(str(p.get("model") or ""))
+                scale *= int(p.get("scale") or 2)
+        if d.get("ltx_enabled") and "ltx25_x2" not in models:
+            scale *= int(d.get("ltx_scale") or 2)
+        if d.get("sdxl_hires_enabled"):
+            scale *= int(d.get("sdxl_hires_scale") or 1)
+        return max(1, int(round(scale)))
+
     def _update_estimate(self) -> None:
         info = getattr(self, "_src", None)
         if info is None:
             self.estimate_label.setText("Est. size: — (add a video)")
             return
         d = self.collect()
-        scale = int(d["sr_scale"]) if d["sr_enabled"] else 1
+        scale = self._effective_scale(d)
         out_w, out_h = info.width * scale, info.height * scale
         n = estimate_output_bytes(
             src_width=info.width,
             src_height=info.height,
             src_fps=info.fps_float,
             num_frames=max(info.num_frames, 1),
-            sr_enabled=d["sr_enabled"],
-            sr_scale=int(d["sr_scale"]),
+            sr_enabled=scale > 1,
+            sr_scale=scale,
             fi_enabled=d["fi_enabled"],
             fi_target_fps=d["fi_target_fps"],
             fi_multiplier=d["fi_multiplier"],
@@ -1645,12 +1685,23 @@ class SettingsPage(QWidget):
         for w in (self.face_temporal_cb, self.face_smooth_spin, self.face_anchor_spin, self.face_preclean_spin):
             w.setEnabled(on)
 
+    def _ltx_model_selected(self) -> bool:
+        """True when AI upscaling is on and 'ltx25_x2' is picked as Pass 1 or Pass 2 model."""
+        if not self.sr_cb.isChecked():
+            return False
+        return any(cb.currentData() == "ltx25_x2" for cb in (self.sr_combo, self.sr_pass2_combo))
+
     def _sync_ltx_state(self) -> None:
-        """Gentle / window / tiles only apply to the Refine Details mode."""
+        """The LTX options apply only when the LTX pass is enabled (its checkbox or the model picker);
+        Gentle / window / tiles only apply to the Refine Details mode."""
+        active = bool(self.ltx_cb.isChecked()) or self._ltx_model_selected()
         refine = (self.ltx_mode_combo.currentData() or "refine") == "refine"
+        for w in (self.ltx_scale_combo, self.ltx_mode_lbl, self.ltx_mode_combo,
+                  self.ltx_prompt_lbl, self.ltx_prompt_edit):
+            w.setEnabled(active)
         for w in (self.ltx_gentle_cb, self.ltx_window_lbl, self.ltx_window_spin,
                   self.ltx_tiles_lbl, self.ltx_tiles_spin):
-            w.setEnabled(refine)
+            w.setEnabled(active and refine)
 
     def _sync_ideogram_state(self) -> None:
         """The Ideogram 4.6 edit options only apply when the edit is enabled."""

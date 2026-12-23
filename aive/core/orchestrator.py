@@ -104,6 +104,8 @@ class PipelineConfig:
     ltx_refine_gentle: bool = True  # start from the source latents, 3 steps (closest to the source)
     ltx_refine_window: int = 97  # refiner temporal window in frames (49..121, step 8)
     ltx_refine_tiles: int = 0  # tiles per model call (0 = auto from free VRAM, max 16)
+    ltx_enabled: bool = False  # add the LTX-2.5 pass (model ltx25_x2) after the upscale passes (or alone)
+    ltx_scale: int = 2  # 1 = detail only (same size), 2 = x2
     # Ideogram 4.6 AI image edit (Image-tab jobs only — the video pipeline ignores these)
     ideogram_enabled: bool = False
     ideogram_prompt: str = ""
@@ -215,6 +217,8 @@ class PipelineConfig:
             ltx_refine_gentle=bool(getattr(s, "ltx_refine_gentle", True)),
             ltx_refine_window=int(getattr(s, "ltx_refine_window", 97) or 97),
             ltx_refine_tiles=int(getattr(s, "ltx_refine_tiles", 0) or 0),
+            ltx_enabled=bool(getattr(s, "ltx_enabled", False)),
+            ltx_scale=int(getattr(s, "ltx_scale", 2) or 2),
             ideogram_enabled=bool(getattr(s, "ideogram_enabled", False)),
             ideogram_prompt=str(getattr(s, "ideogram_prompt", "") or ""),
             ideogram_variant=str(getattr(s, "ideogram_variant", "fp8") or "fp8"),
@@ -293,8 +297,12 @@ class PipelineConfig:
         )
 
     def upscale_config(self):
-        """UpscaleConfig for this pipeline, or None when neither SR nor the SDXL HiRes Fix pass is enabled."""
-        if not self.sr_enabled and not self.sdxl_hires_enabled:
+        """UpscaleConfig for this pipeline, or None when no upscale pass is enabled.
+
+        A pass is enabled by "Enable AI upscaling" (SR), the SDXL HiRes Fix checkbox or the
+        LTX-2.5 checkbox — the latter two append their pass (or run alone).
+        """
+        if not self.sr_enabled and not self.sdxl_hires_enabled and not self.ltx_enabled:
             return None
         from ..stages.upscale.stage import SRPassConfig, UpscaleConfig  # lazy: pulls torch deps
 
@@ -306,9 +314,13 @@ class PipelineConfig:
                     passes.append(SRPassConfig(model=p["model"], scale=p.get("scale"), backend=p.get("backend", self.inference_backend)))
                 elif isinstance(p, SRPassConfig):
                     passes.append(p)
-            if not passes and self.sdxl_hires_enabled:
-                # keep the classic single pass when the SDXL pass is appended below
+            if not passes and (self.sdxl_hires_enabled or self.ltx_enabled):
+                # keep the classic single pass when an extra pass is appended below
                 passes = [SRPassConfig(model=self.sr_model, scale=self.sr_scale, backend=self.inference_backend)]
+        if self.ltx_enabled and not any(p.model == "ltx25_x2" for p in passes):
+            # LTX-2.5 (Refine Details by default) as its own pass: after the SR passes, before SDXL
+            passes.append(SRPassConfig(model="ltx25_x2", scale=max(1, min(2, int(self.ltx_scale or 2))),
+                                       backend=self.inference_backend))
         if self.sdxl_hires_enabled:
             scale = max(1, min(4, int(self.sdxl_hires_scale or 1)))
             model = "sdxl_hires_x4" if scale >= 3 else "sdxl_hires_x2"

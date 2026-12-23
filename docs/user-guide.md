@@ -346,8 +346,12 @@ the UI tooltips. Full audit with verification dates: [docs/licenses.md](licenses
 | SDXL HiRes Fix x2 / x4 | CreativeML OpenRAIL++-M (SDXL base 1.0) | own venv `engines/venv_diffusion` | Detail pass: Lanczos x2/x4 then tiled SDXL img2img at low denoise (Ultimate SD Upscale style) — adds crisp texture while keeping composition. Best as the last pass after a real upscaler. Install: `python engines/setup_engines.py diffusion` (~7 GB SDXL base fp16). |
 | SeedVR2-3B *(experimental)* | Apache-2.0 (ByteDance) | CUDA only | One-step diffusion video restoration transformer — runs temporal clips through a Video-VAE + NaDiT denoise with wavelet color-fix blending onto the input frames. Highest quality/detail but heavy (~14 GB weights across 4 files, ≥12 GiB free VRAM; slowest of the lineup). See [docs/seedvr2.md](seedvr2.md) for how it works and its status. |
 
-**LTX-2.5 upscale — how to use it without hallucinations.** The `LTX-2.5 x2 (WanGP)` model (`ltx25_x2`) runs
-one of two very different methods, chosen in *Advanced → LTX-2.5 video upscale → Mode*:
+**LTX-2.5 upscale — how to activate it.** In *Advanced → LTX-2.5 video upscale* (also on the Home video tab) tick
+**Enable LTX-2.5 video upscale pass** and pick the *Scale* (1× = detail only, 2×). That adds the `ltx25_x2`
+model as an upscale pass — after the AI-upscale passes if *Enable AI upscaling* is on, or alone when it is off;
+the same thing happens if you leave the checkbox off and simply pick `LTX-2.5 x2` in *Pass 1 Model* under
+*Enable AI upscaling*. While neither is true the LTX options stay greyed out (they do nothing). One of two very
+different methods runs, chosen in *Mode*:
 
 - **Refine details (default)** — the *Refine Details IC-LoRA*: the clip is Lanczos-upscaled, then fine texture
   and edges are rebuilt in overlapping 1024×576 tiles fused at every step; framing, exposure and colour stay

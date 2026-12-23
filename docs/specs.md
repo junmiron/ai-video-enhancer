@@ -102,8 +102,12 @@ code folder and weights (all gitignored), and the app runs it as a child process
   (`submit_media_postprocessing(src, spatial_upsampling="ltx25_refine*2", prompt=...)`) and
   decoded back; the frame count is resampled to the segment's expected count. The default
   **Refine Details IC-LoRA** method (`ltx_upscale_mode="refine"`) keeps the source; the
-  Pixel Spatial Upscaler (`"pixel"`) is a creative re-render that hallucinates. Settings
-  `ltx_upscale_mode`, `ltx_refine_prompt`, `ltx_refine_gentle`, `ltx_refine_window`,
+  Pixel Spatial Upscaler (`"pixel"`) is a creative re-render that hallucinates. Activation:
+  `ltx_enabled` (UI checkbox "Enable LTX-2.5 video upscale pass", `ltx_scale` 1|2) appends an
+  `SRPassConfig(model="ltx25_x2", scale=ltx_scale)` pass after the SR passes (alone when SR is
+  off, before the SDXL pass; skipped when `ltx25_x2` is already a pass); selecting `ltx25_x2` as
+  the Pass 1/2 model is equivalent and the LTX options apply to that pass either way.
+  Settings `ltx_upscale_mode`, `ltx_refine_prompt`, `ltx_refine_gentle`, `ltx_refine_window`,
   `ltx_refine_tiles` (Settings → PipelineConfig → UpscaleConfig, content fields);
   `EngineFileRunner(..., mode=, prompt=, gentle=, refine_window=, refine_tiles=)` builds the
   helper command; the helper patches `wgp.server_config["spatial_upsamplers"]["ltx2"]` for the
