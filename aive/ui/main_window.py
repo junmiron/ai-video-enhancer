@@ -536,13 +536,19 @@ class MainWindow(QMainWindow):
                     q["detail"] = f"→ {Path(out).name} · {float(d.get('elapsed_s') or 0):.0f}s"
                 self.last_report = d.get("report")
                 self.last_report_files = d.get("report_files")
+                image_preview = False
                 if q:
                     in_info = q["info"]
-                    try:
-                        out_info = probe(out) if out else None
-                    except Exception:
-                        out_info = None
-                    self.preview_page.set_job(in_info, out_info)
+                    kind = q.get("kind") or media_kind(q["path"]) or (media_kind(out) if out else "")
+                    if out and kind == "image":
+                        self.preview_page.set_image_job(q["path"], out)
+                        image_preview = True
+                    else:
+                        try:
+                            out_info = probe(out) if out else None
+                        except Exception:
+                            out_info = None
+                        self.preview_page.set_job(in_info, out_info)
                     report = d.get("report") or {}
                     self.preview_page.set_findings(report.get("findings"))
                 self.report_page.set_report(
@@ -551,7 +557,9 @@ class MainWindow(QMainWindow):
                 )
                 self.processing_page.set_state("idle")
                 self.statusBar().showMessage(f"Done: {Path(out).name}", 15000)
-                if (d.get("report")) and self.settings.qa_show_report:
+                if image_preview:
+                    self.nav.setCurrentRow(4)  # Preview: before/after of the image job
+                elif (d.get("report")) and self.settings.qa_show_report:
                     self.stack.setCurrentIndex(3)  # Report view
             else:
                 if q:

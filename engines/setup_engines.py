@@ -103,11 +103,25 @@ OVERTONE_FILES = (
 
 WANGP_REPO = "https://github.com/deepbeepmeep/WanGP/archive/5c3d1d9eff572128397cd26bcc5d6adaca38549a.zip"
 
+# Ideogram 4.6 dev (ideogram-ai/Ideogram-4.6-dev): 9.3B flow-matching DiT image editing /
+# generation (text encoder Qwen3-VL-8B, 12 steps, no CFG).  The repo is GATED on Hugging Face
+# (accept the licence on the model page + `hf auth login`); the bf16 repo is 38 GB (text
+# encoder 16.3 GB + DiT 18.6 GB -> does not fit a 32 GB card), the fp8 (21 GB) and nf4
+# (14 GB) repos do.  Default: fp8; AIVE_IDEOGRAM_VARIANT=nf4 fetches nf4 instead.
+IDEOGRAM_PKG = (
+    "ideogram-4-6 @ git+https://github.com/ideogram-oss/ideogram4.6"
+    "@8d4685de27e2ba222dee8c757842c923f4cbb67d"
+)
+IDEOGRAM_HF = {"fp8": "ideogram-ai/Ideogram-4.6-dev-fp8", "nf4": "ideogram-ai/Ideogram-4.6-dev-nf4"}
+IDEOGRAM_PATTERNS = (
+    "model_index.json", "scheduler/*", "transformer/*", "vae/*", "text_encoder/*", "tokenizer/*",
+)
+
 PYPI = "https://pypi.org/simple"
 TORCH_CU128 = "https://download.pytorch.org/whl/cu128"
 TORCH_CU130 = "https://download.pytorch.org/whl/cu130"
 
-ENGINES = ("relayvsr", "vosr", "kandinsky", "ltx", "audio", "overtone", "diffusion")
+ENGINES = ("relayvsr", "vosr", "kandinsky", "ltx", "audio", "overtone", "diffusion", "ideogram")
 
 
 # -- helpers -------------------------------------------------------------------
@@ -411,6 +425,42 @@ def install_overtone(with_weights: bool) -> None:
         run([str(vp), "-c", code], cwd=app, env=env)
 
 
+def install_ideogram(with_weights: bool) -> None:
+    """Ideogram 4.6 dev image-edit engine (9.3B flow-matching DiT) in its own venv.
+
+    Python 3.12 + torch 2.12.1 (cu130) + transformers 5.x (Qwen3-VL text encoder) +
+    bitsandbytes / peft (nf4 weights, magic-prompt LoRA).  Weights are gated on Hugging
+    Face: accept the licence on the model page and run ``hf auth login`` (or set HF_TOKEN)
+    before the weight step, otherwise the download fails with a GatedRepoError.
+    """
+    vp = ensure_venv("ideogram", "3.12")
+    pip("ideogram", "torch==2.12.1", "torchvision==0.27.1", index=TORCH_CU130)
+    pip("ideogram", IDEOGRAM_PKG)
+    app = APPS / "ideogram"
+    app.mkdir(parents=True, exist_ok=True)
+    if not with_weights:
+        return
+    variant = os.environ.get("AIVE_IDEOGRAM_VARIANT", "fp8").strip().lower()
+    if variant not in IDEOGRAM_HF:
+        variant = "fp8"
+    repo = IDEOGRAM_HF[variant]
+    dest = app / variant
+    env = uv_env()
+    env["HF_HOME"] = str(app / "hf")
+    code = (
+        "import sys\n"
+        "from huggingface_hub import get_token, snapshot_download\n"
+        f"repo = {repo!r}\n"
+        "if not get_token():\n"
+        "    sys.exit('Ideogram 4.6 weights are gated on Hugging Face: accept the licence at "
+        "https://huggingface.co/' + repo + ' , then run `hf auth login` (or set HF_TOKEN) "
+        "and re-run: python engines/setup_engines.py ideogram')\n"
+        f"print(snapshot_download(repo, allow_patterns={list(IDEOGRAM_PATTERNS)!r}, "
+        f"local_dir={str(dest)!r}))\n"
+    )
+    run([str(vp), "-c", code], cwd=app, env=env)
+
+
 INSTALLERS = {
     "relayvsr": install_relayvsr,
     "vosr": install_vosr,
@@ -419,6 +469,7 @@ INSTALLERS = {
     "audio": install_audio,
     "overtone": install_overtone,
     "diffusion": install_diffusion,
+    "ideogram": install_ideogram,
 }
 
 
@@ -456,6 +507,12 @@ def engine_ready(engine: str) -> bool:
             (sp / "overtone").exists()
             and (app / "overtone-base.safetensors").exists()
             and (app / "overtone-base.json").exists()
+        )
+    if engine == "ideogram":
+        sp = venv_dir("ideogram") / "Lib" / "site-packages"
+        app = APPS / "ideogram"
+        return (sp / "ideogram4").exists() and any(
+            (app / v / "transformer").is_dir() and (app / v / "text_encoder").is_dir() for v in ("fp8", "nf4")
         )
     if engine == "audio":
         hf = APPS / "audio" / "hf" / "hub"

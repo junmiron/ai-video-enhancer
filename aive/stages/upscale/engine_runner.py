@@ -74,6 +74,7 @@ ENGINE_VENV: dict[str, str] = {
     "audio": "audio",
     "overtone": "overtone",
     "sdxl": "diffusion",
+    "ideogram": "ideogram",
 }
 
 
@@ -123,6 +124,7 @@ def engine_app_dir(engine: str) -> Path:
         "audio": apps / "audio",
         "overtone": apps / "overtone",
         "sdxl": apps / "diffusion",
+        "ideogram": apps / "ideogram",
     }[engine]
 
 

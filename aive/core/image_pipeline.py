@@ -48,6 +48,30 @@ def run_image_pipeline(
     h, w = frame.shape[:2]
     log.info("Image job: %s %dx%d -> %s", Path(input_path).name, w, h, Path(output_path).name)
 
+    # Ideogram 4.6 AI edit first (optional): edits the source image from a prompt at the same size;
+    # the frame stages (upscale / SDXL HiRes Fix / face / QA) then work on the edited image.
+    if getattr(cfg, "ideogram_enabled", False):
+        from ..stages.ideogram import ideogram_edit
+
+        if control.cancelled:
+            raise PipelineCancelled()
+        _emit(StageStarted(stage="ideogram", total_frames=1))
+        t_ide = time.time()
+        log.info("Ideogram 4.6 edit: %s (%s, %d steps, seed %d)",
+                 str(getattr(cfg, "ideogram_prompt", ""))[:200], getattr(cfg, "ideogram_variant", "fp8"),
+                 int(getattr(cfg, "ideogram_steps", 12) or 12), int(getattr(cfg, "ideogram_seed", 0) or 0))
+        frame = ideogram_edit(
+            frame,
+            str(getattr(cfg, "ideogram_prompt", "") or ""),
+            variant=str(getattr(cfg, "ideogram_variant", "fp8") or "fp8"),
+            steps=int(getattr(cfg, "ideogram_steps", 12) or 12),
+            seed=int(getattr(cfg, "ideogram_seed", 0) or 0),
+            snapback=bool(getattr(cfg, "ideogram_snapback", True)),
+            control=control,
+        )
+        h, w = frame.shape[:2]
+        _emit(StageFinished(stage="ideogram", elapsed_s=time.time() - t_ide))
+
     # Images: no temporal stages (interpolation / stereo / audio) and no scene split / HDR.
     icfg = dataclasses.replace(
         cfg,

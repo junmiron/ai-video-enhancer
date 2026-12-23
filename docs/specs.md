@@ -239,12 +239,26 @@ run_image_pipeline`, everything else → the video pipeline (unchanged).
   (320k) | opus (192k). Events: `audio` stage → `encode` stage. Settings
   `audio_output_format`.
 - **Image** (`image_pipeline.py`): `decode_image()` (PIL, EXIF transpose, RGB);
+  optional **Ideogram 4.6 AI edit** first (`ideogram_enabled`, `ideogram_prompt`
+  required, `ideogram_variant` fp8|nf4, `ideogram_steps` 12, `ideogram_seed`,
+  `ideogram_snapback`): `aive.stages.ideogram.ideogram_edit()` runs
+  `engines/helpers/engine_ideogram.py` in `engines/venv_ideogram` (ideogram4 9.3B
+  DiT, 12 steps, no CFG, output at the input size on a 32 px grid, snapback restores
+  unedited pixels; frame must be ≥256 px per side; prompt required; cancel kills the
+  helper); weights `apps/ideogram/<variant>` are **gated** on Hugging Face
+  (`hf auth login` + licence acceptance; `ideogram_hint()` says so). The edit stage
+  emits `StageStarted(stage="ideogram")`; then
   the existing stage chain on a 1-frame stream with temporal stages disabled
   (`fi_enabled=False`, `depth_enabled=False`, `stereo_enabled=False`,
   `audio_enhance_enabled=False`, `scene_split=False`, `hdr_enabled=False`) —
   widescreen → upscale (frame models, per-frame engines, SDXL HiRes Fix) → face →
   QA; each stage's output dims folded via `output_dims()`; `encode_image()` →
   PNG / JPEG (q, 4:4:4) / WebP. Settings `image_output_format`, `image_quality`.
+  The `ideogram_*` PipelineConfig fields are in `_NON_CONTENT_FIELDS` (video jobs
+  ignore them; they never invalidate video resume). Image jobs finish on the
+  **Preview** page in image mode: `PreviewPage.set_image_job(src, out)` shows the
+  source (before) and result (after) in the split compare widget with a
+  "Before: … → After: …" header (slider/timeline hidden).
 - **Suggestion engine** (`aive.core.suggest`, pure Python): `analyze_media()` →
   facts (probe + first audio stream + noise score = 1.4826·MAD of the high-pass
   residual / 255 over up to 5 sampled frames); `suggest_for(facts, current,

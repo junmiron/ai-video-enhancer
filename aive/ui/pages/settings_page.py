@@ -64,13 +64,17 @@ GROUP_FACE = "Face restoration & enhancement"
 GROUP_DEPTH = "Depth map & 2D-to-3D Stereoscopy"
 GROUP_OUTPUT = "Output"
 GROUP_IMAGE_OUTPUT = "Image output"
+GROUP_IDEOGRAM = "Ideogram 4.6 AI edit"
 GROUP_AUDIO = "Audio enhancement (denoise / 48 kHz / loudness / Demucs + AudioSR)"
 GROUP_ADVANCED = "Advanced"
 GROUP_BACKEND = "Hardware Acceleration & Inference Backend"
 GROUP_ABOUT = "About"
 #: groups that apply to single images (the image pipeline runs widescreen -> upscale
 #: (+ SDXL HiRes Fix) -> face -> QA, then writes the image format/quality)
-IMAGE_GROUPS = (GROUP_UPSCALE, GROUP_SDXL, GROUP_ARTIFACTS, GROUP_WIDESCREEN, GROUP_FACE, GROUP_IMAGE_OUTPUT)
+IMAGE_GROUPS = (
+    GROUP_UPSCALE, GROUP_SDXL, GROUP_ARTIFACTS, GROUP_WIDESCREEN, GROUP_FACE, GROUP_IDEOGRAM,
+    GROUP_IMAGE_OUTPUT,
+)
 
 
 def audio_mode_gates(mode: str) -> dict[str, bool]:
@@ -693,6 +697,73 @@ class SettingsPage(QWidget):
         gl.addLayout(hdr_row)
         lay.addWidget(g)
 
+        # -- Ideogram 4.6 AI image edit --------------------------------------------
+        g, gl = _group(GROUP_IDEOGRAM)
+        id_r1 = QHBoxLayout()
+        self.ideogram_cb = QCheckBox("Enable Ideogram 4.6 AI edit (image files: edits the image first)")
+        self.ideogram_cb.setToolTip(
+            "Runs ideogram-ai/Ideogram-4.6-dev (9.3B flow-matching DiT, Qwen3-VL text encoder, 12 steps, "
+            "no classifier-free guidance) as an image edit pass before upscale / face: describe one change "
+            "and the model keeps the rest (snapback restores the pixels the edit did not change).\n"
+            "Weights are gated on Hugging Face, under the Ideogram 4.6 Non-Commercial licence: accept the "
+            "licence on the model page, run `hf auth login` (or set HF_TOKEN), then "
+            "`python engines/setup_engines.py ideogram`.\n"
+            "Image-tab jobs only — the video pipeline ignores this group."
+        )
+        id_r1.addWidget(self.ideogram_cb)
+        id_r1.addStretch(1)
+        gl.addLayout(id_r1)
+
+        id_r2 = QHBoxLayout()
+        self.ideogram_prompt_lbl = QLabel("Edit prompt:")
+        id_r2.addWidget(self.ideogram_prompt_lbl)
+        self.ideogram_prompt_edit = QLineEdit()
+        self.ideogram_prompt_edit.setPlaceholderText(
+            "Describe one change, e.g. 'make the sky a sunset, keep everything else the same'"
+        )
+        id_r2.addWidget(self.ideogram_prompt_edit, 1)
+        gl.addLayout(id_r2)
+
+        id_r3 = QHBoxLayout()
+        self.ideogram_variant_lbl = QLabel("Variant:")
+        id_r3.addWidget(self.ideogram_variant_lbl)
+        self.ideogram_variant_combo = _tight(QComboBox(), 14)
+        self.ideogram_variant_combo.addItem("fp8 — 21 GB, fits 32 GB VRAM", "fp8")
+        self.ideogram_variant_combo.addItem("nf4 — 14 GB, lowest VRAM", "nf4")
+        self.ideogram_variant_combo.setToolTip(
+            "Weight checkpoint: fp8 (weight-only float8, default) or nf4 (bitsandbytes 4-bit, least VRAM). "
+            "The bf16 repo (38 GB) does not fit a 32 GB card."
+        )
+        id_r3.addWidget(self.ideogram_variant_combo)
+        self.ideogram_steps_lbl = QLabel("Steps:")
+        id_r3.addWidget(self.ideogram_steps_lbl)
+        self.ideogram_steps_spin = QSpinBox()
+        self.ideogram_steps_spin.setRange(4, 30)
+        self.ideogram_steps_spin.setValue(12)
+        self.ideogram_steps_spin.setToolTip(
+            "Sampling steps; the model's preset is V4_6_TURBO_12 (12 steps, no classifier-free guidance)."
+        )
+        id_r3.addWidget(self.ideogram_steps_spin)
+        self.ideogram_seed_lbl = QLabel("Seed:")
+        id_r3.addWidget(self.ideogram_seed_lbl)
+        self.ideogram_seed_spin = QSpinBox()
+        self.ideogram_seed_spin.setRange(0, 2_000_000_000)
+        self.ideogram_seed_spin.setValue(0)
+        id_r3.addWidget(self.ideogram_seed_spin)
+        id_r3.addStretch(1)
+        gl.addLayout(id_r3)
+
+        id_r4 = QHBoxLayout()
+        self.ideogram_snapback_cb = QCheckBox("Keep unedited pixels exact (snapback)")
+        self.ideogram_snapback_cb.setChecked(True)
+        self.ideogram_snapback_cb.setToolTip(
+            "Restore the pixels the prompt did not change from the input image; untick for the raw model output."
+        )
+        id_r4.addWidget(self.ideogram_snapback_cb)
+        id_r4.addStretch(1)
+        gl.addLayout(id_r4)
+        lay.addWidget(g)
+
         # -- Image output (single-image jobs) ---------------------------------------
         g, gl = _group(GROUP_IMAGE_OUTPUT)
         irow = QHBoxLayout()
@@ -933,6 +1004,7 @@ class SettingsPage(QWidget):
             self.audio_mode_combo, self.audio_denoise_combo,
             self.audio_sr_model_combo, self.audio_sr_steps_combo, self.audio_separator_combo,
             self.audio_overtone_variant_combo, self.audio_overtone_steps_combo,
+            self.ideogram_variant_combo,
         ):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
         for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin,
@@ -940,14 +1012,14 @@ class SettingsPage(QWidget):
                   self.sdxl_seed_spin, self.ws_outpaint_seed_spin, self.preclean_strength_spin,
                   self.lanczos_blend_spin, self.deflicker_size_spin, self.grain_strength_spin,
                   self.face_smooth_spin, self.face_anchor_spin, self.face_preclean_spin,
-                  self.image_quality_spin):
+                  self.image_quality_spin, self.ideogram_steps_spin, self.ideogram_seed_spin):
             w.valueChanged.connect(self._on_change)
         for w in (
             self.sr_cb, self.sr_pass2_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
             self.ws_cb, self.depth_cb, self.stereo_cb, self.audio_cb, self.scene_cb, self.keep_cb,
             self.face_cb, self.hdr_cb, self.audio_enh_cb,
             self.opt_flow_cb, self.preclean_cb, self.deflicker_cb, self.grain_cb, self.face_temporal_cb,
-            self.sdxl_hires_cb,
+            self.sdxl_hires_cb, self.ideogram_cb, self.ideogram_snapback_cb,
         ):
             w.toggled.connect(self._on_change)
         for rb in (self.mode_auto, self.mode_detect, self.mode_manual):
@@ -963,6 +1035,7 @@ class SettingsPage(QWidget):
         self.audio_source_edit.textChanged.connect(lambda _t: self._on_change())
         self.audio_browse_btn.clicked.connect(self._browse_audio_source)
         self.ws_outpaint_prompt_edit.textChanged.connect(lambda _t: self._on_change())
+        self.ideogram_prompt_edit.textChanged.connect(lambda _t: self._on_change())
         self.sdxl_prompt_edit.textChanged.connect(lambda _t: self._on_change())
         self.opt_flow_cb.toggled.connect(self._on_opt_flow_toggled)
         self.sdxl_negative_edit.textChanged.connect(lambda _t: self._on_change())
@@ -971,6 +1044,7 @@ class SettingsPage(QWidget):
         if groups is not None:
             self.set_visible_groups(groups)
         self._sync_audio_state()
+        self._sync_ideogram_state()
 
     # -- embedded-page helpers -------------------------------------------------
 
@@ -1272,6 +1346,14 @@ class SettingsPage(QWidget):
             self.audio_cb.setChecked(bool(s.audio_passthrough))
             self.hdr_cb.setChecked(bool(getattr(s, "hdr_enabled", False)))
             self._set_combo_by_data(self.hdr_peak_combo, int(getattr(s, "hdr_peak_nits", 1000)))
+            self.ideogram_cb.setChecked(bool(getattr(s, "ideogram_enabled", False)))
+            _id_prompt = str(getattr(s, "ideogram_prompt", "") or "")
+            if self.ideogram_prompt_edit.text() != _id_prompt:
+                self.ideogram_prompt_edit.setText(_id_prompt)
+            self._set_combo_by_data(self.ideogram_variant_combo, getattr(s, "ideogram_variant", "fp8"))
+            self.ideogram_steps_spin.setValue(int(getattr(s, "ideogram_steps", 12) or 12))
+            self.ideogram_seed_spin.setValue(int(getattr(s, "ideogram_seed", 0) or 0))
+            self.ideogram_snapback_cb.setChecked(bool(getattr(s, "ideogram_snapback", True)))
             self.audio_enh_cb.setChecked(bool(getattr(s, "audio_enhance_enabled", False)))
             self._set_combo_by_data(self.audio_mode_combo, getattr(s, "audio_enhance_mode", "denoise"))
             self._set_combo_by_data(self.audio_denoise_combo, getattr(s, "audio_denoise", "rnnoise_sh"))
@@ -1294,6 +1376,7 @@ class SettingsPage(QWidget):
             self._loading = False
         self._sync_face_state()
         self._sync_audio_state()
+        self._sync_ideogram_state()
         self._update_estimate()
 
     def collect(self) -> dict:
@@ -1312,6 +1395,12 @@ class SettingsPage(QWidget):
             "container": self.container_combo.currentData(),
             "image_output_format": self.image_fmt_combo.currentData(),
             "image_quality": int(self.image_quality_spin.value()),
+            "ideogram_enabled": bool(self.ideogram_cb.isChecked()),
+            "ideogram_prompt": self.ideogram_prompt_edit.text().strip(),
+            "ideogram_variant": self.ideogram_variant_combo.currentData() or "fp8",
+            "ideogram_steps": int(self.ideogram_steps_spin.value()),
+            "ideogram_seed": int(self.ideogram_seed_spin.value()),
+            "ideogram_snapback": bool(self.ideogram_snapback_cb.isChecked()),
             "audio_output_format": self.audio_out_fmt_combo.currentData(),
             "audio_passthrough": bool(self.audio_cb.isChecked()),
             "hdr_enabled": bool(self.hdr_cb.isChecked()),
@@ -1472,12 +1561,21 @@ class SettingsPage(QWidget):
         for w in (self.face_temporal_cb, self.face_smooth_spin, self.face_anchor_spin, self.face_preclean_spin):
             w.setEnabled(on)
 
+    def _sync_ideogram_state(self) -> None:
+        """The Ideogram 4.6 edit options only apply when the edit is enabled."""
+        on = self.ideogram_cb.isChecked()
+        for w in (self.ideogram_prompt_lbl, self.ideogram_prompt_edit, self.ideogram_variant_lbl,
+                  self.ideogram_variant_combo, self.ideogram_steps_lbl, self.ideogram_steps_spin,
+                  self.ideogram_seed_lbl, self.ideogram_seed_spin, self.ideogram_snapback_cb):
+            w.setEnabled(on)
+
     def _on_change(self) -> None:
         if self._loading:
             return
         self._sync_manual()
         self._sync_face_state()
         self._sync_audio_state()
+        self._sync_ideogram_state()
         self._update_estimate()
         self.settings_changed.emit()
 

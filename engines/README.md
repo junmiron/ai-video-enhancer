@@ -15,6 +15,7 @@ as child processes started by `aive/stages/upscale/engine_runner.py`.
 | `ltx25_x2`; widescreen `ltx_outpaint` | LTX-2.5 upscale via WanGP; widescreen generative outpainting with the In-Outpainting IC-LoRA (`ltx-2.3-22b-ic-lora-in-outpainting-0.9.safetensors`, 1.31 GB in `apps/wangp/loras/ltx2/`) | `venv_ltx` (py3.11, torch 2.10 cu130) | `apps/wangp` (models download on first use) | WanGP / LTX-2 Community licences |
 | audio mode `overtone` (`overtone_base`, `overtone_small`) | Overtone (mrfakename/overtone): 48 kHz stereo bandwidth extension / codec restoration, 2 flow-matching steps (`engine_overtone.py`) | `venv_overtone` (py3.12, torch 2.10 cu128, overtone 0.1) | `apps/overtone` (overtone-base 61.6 MB + overtone-small 37.4 MB) | Apache-2.0 |
 | audio modes `separate_sr_remix` / `separate_sr_multichannel` | Separator: Demucs 4.1 `htdemucs` (4 stems) **or** DeFormer 1.0 (`deformer_m.pt` default; `deformer_s`, `deformer_paper`, `deformer_paper_adv`) — 12 stems folded into the same 4 groups; + AudioSR 0.0.7 (`audiosr_basic`, `audiosr_speech`) | `venv_audio` (py3.11, torch 2.10 cu128 + torchaudio 2.10, numpy 1.23.5, transformers 4.30.2) | `apps/audio/hf` (2 × 6.2 GB AudioSR) + `apps/audio/deformer` (4 checkpoints, 2.0 GB; sha256-checked) + Demucs `htdemucs` on first run | MIT (AudioSR, Demucs); **DeFormer weights CC-BY-NC 4.0 (non-commercial)** |
+| Image-tab `ideogram_enabled` (`GROUP_IDEOGRAM`) | Ideogram 4.6 dev AI image edit (ideogram-ai/Ideogram-4.6-dev): 9.3B single-stream flow-matching DiT, Qwen3-VL-8B text encoder, 12 steps, no CFG, snapback (`engine_ideogram.py`) | `venv_ideogram` (py3.12, torch 2.12.1 cu130, transformers 5.27, bitsandbytes, peft; `ideogram-4-6` from GitHub @`8d4685d`) | `apps/ideogram/fp8` (ideogram-ai/Ideogram-4.6-dev-fp8, 18.7 GB of weights, 21 GB repo) or `apps/ideogram/nf4` (Ideogram-4.6-dev-nf4, 12 GB) — **gated**: accept the licence on the model page + `hf auth login` | weights: Ideogram 4.6 Non-Commercial (commercial only < US$1M revenue); code Apache-2.0 |
 
 One venv per engine on purpose: RelayVSR pins `diffusers==0.37.1`, VOSR pins
 `0.35.0`, Kandinsky needs `>=0.42.0`, and WanGP needs Python 3.11 + torchaudio +
@@ -104,6 +105,16 @@ the helper scripts always run from the app's own `engines/helpers/`.)
   `PROGRESS … AudioSR <stem> ch c/2 chunk i/n` line per window. The helper swaps
   `torchaudio.load` for soundfile (torchaudio ≥ 2.9 routes through TorchCodec) and
   clamps AudioSR's low-pass cutoff (scipy rejects `Wn == 1.0` on near-empty stems).
+- **Ideogram 4.6** (ideogram-ai/Ideogram-4.6-dev, 9.3B single-stream flow-matching DiT):
+  AI image edit for Image-tab jobs (`aive/stages/ideogram.py` → `helpers/engine_ideogram.py`,
+  runs BEFORE upscale/face: the prompt describes one change, the model keeps the rest; 12
+  steps, no CFG, output at the input size on a 32 px grid, snapback restores unedited
+  pixels). Weights are **gated** on Hugging Face: accept the licence on the model page,
+  run `hf auth login` (or set `HF_TOKEN`), then `python engines/setup_engines.py ideogram`
+  (`AIVE_IDEOGRAM_VARIANT=nf4` fetches the 14 GB nf4 repo instead of fp8, 21 GB). The bf16
+  repo (38 GB; text encoder 16.3 GB + DiT 18.6 GB) does **not** fit a 32 GB card. The
+  app-side check says "not installed" until `apps/ideogram/<variant>/{transformer,
+  text_encoder,vae}` exist, and the hint spells out the licence + login step.
 - **DeFormer** (facebook/DeFormer, `deformer` 1.0.0 from GitHub @ `4799017`) is an
   alternative separator for the same audio modes: 12 instrument stems
   (drums, bass, vocals, piano, ac_guitar, e_guitar, wind, pitched_perc, keys,

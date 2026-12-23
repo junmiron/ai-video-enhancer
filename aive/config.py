@@ -89,6 +89,14 @@ class Settings:
     sdxl_tile: int = 1024
     sdxl_overlap: int = 128
     sdxl_seed: int = 42
+    # Ideogram 4.6 dev (ideogram-ai/Ideogram-4.6-dev) AI image edit — Image-tab jobs only; runs
+    # BEFORE upscale/face. Weights are gated on Hugging Face (hf auth login) + non-commercial licence.
+    ideogram_enabled: bool = False
+    ideogram_prompt: str = ""  # edit instruction, e.g. "make the sky a sunset, keep everything else the same"
+    ideogram_variant: str = "fp8"  # fp8 (21 GB download, default) | nf4 (14 GB, lowest VRAM)
+    ideogram_steps: int = 12  # the model's V4_6_TURBO_12 preset (12 steps, no CFG)
+    ideogram_seed: int = 0
+    ideogram_snapback: bool = True  # restore the pixels the edit did not change from the input
 
     # Artifact QA / restore (M4) — design.md §4.4 user controls
     qa_enabled: bool = True

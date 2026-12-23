@@ -4,10 +4,15 @@ Frames are grabbed asynchronously on a QThreadPool via ``ingest.grab_frame``
 (fast input-seek decode), so the UI stays responsive even for long 4K files. A
 small LRU cache keeps scrubbing back and forth cheap. The "before" frame index
 maps output time onto the source timeline: in_idx = round(i * src_fps / out_fps).
+
+Single-image jobs (Image tab, incl. the Ideogram 4.6 AI edit) use the same split
+compare widget in image mode (``set_image_job``): the slider and timeline are
+hidden and the source image (before) / result image (after) are shown side by side.
 """
 from __future__ import annotations
 
 from collections import OrderedDict
+from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QObject, QRunnable, Qt, Signal, QThreadPool
@@ -51,7 +56,16 @@ class PreviewPage(QWidget):
         self.compare = CompareWidget()
         lay.addWidget(self.compare, stretch=3)
 
-        mid = QHBoxLayout()
+        # Image mode header (hidden for video jobs): "Before: a.png (64×48)   →   After: b.png (256×192)".
+        self.image_label = QLabel("")
+        self.image_label.setProperty("role", "dim")
+        self.image_label.setWordWrap(True)
+        lay.addWidget(self.image_label)
+        self.image_label.hide()
+
+        self._slider_row = QWidget()
+        mid = QHBoxLayout(self._slider_row)
+        mid.setContentsMargins(0, 0, 0, 0)
         self.frame_label = QLabel("Frame —")
         self.frame_label.setProperty("role", "dim")
         self.slider = QSlider(Qt.Horizontal)
@@ -61,7 +75,7 @@ class PreviewPage(QWidget):
         mid.addWidget(QLabel("Frame:"))
         mid.addWidget(self.slider, 1)
         mid.addWidget(self.frame_label)
-        lay.addLayout(mid)
+        lay.addWidget(self._slider_row)
 
         self.strip = TimelineStrip()
         self.strip.frame_requested.connect(self._jump_to_frame)
@@ -80,11 +94,16 @@ class PreviewPage(QWidget):
         self._out_fps = 30.0
         self._in_num_frames = 0
         self._out_frames = 0
+        self._image_mode = False
 
     # -- job setup ---------------------------------------------------------------
 
     def set_job(self, in_info, out_info) -> None:
         """in_info/out_info: MediaInfo (or None when the file is missing)."""
+        self._image_mode = False
+        self.image_label.hide()
+        self._slider_row.show()
+        self.strip.show()
         self._cache.clear()
         self.compare.clear()
         self.strip.set_findings([], 1)
@@ -102,6 +121,36 @@ class PreviewPage(QWidget):
             self.frame_label.setText("Run a job to enable the preview")
         else:
             self._on_slider(0)
+
+    def set_image_job(self, src_path: str, out_path: str) -> None:
+        """Single-image job: show source (before) and result (after) in the split compare view."""
+        from PIL import Image
+
+        self._image_mode = True
+        self._cache.clear()
+        self.compare.clear()
+        self._in_path = str(src_path)
+        self._out_path = str(out_path)
+        self._in_num_frames = 0
+        self._out_frames = 0
+        self.slider.setEnabled(False)
+        self.slider.setRange(0, 0)
+        self._slider_row.hide()
+        self.strip.hide()
+        try:
+            before_img = Image.open(src_path).convert("RGB")
+            after_img = Image.open(out_path).convert("RGB")
+            before = np.asarray(before_img, dtype=np.uint8)
+            after = np.asarray(after_img, dtype=np.uint8)
+            self.compare.set_images(before=before, after=after)
+            self.image_label.setText(
+                f"Before: {Path(src_path).name} ({before_img.width}×{before_img.height})   →   "
+                f"After: {Path(out_path).name} ({after_img.width}×{after_img.height}) — drag the divider"
+            )
+            self.image_label.show()
+        except Exception as exc:  # unreadable image: keep the page usable
+            self.image_label.setText(f"Could not load the images: {exc}")
+            self.image_label.show()
 
     def set_findings(self, findings: list[dict] | None) -> None:
         self.strip.set_findings(findings or [], max(self._out_frames, 1))

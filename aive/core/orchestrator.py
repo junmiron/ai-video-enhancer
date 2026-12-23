@@ -96,6 +96,13 @@ class PipelineConfig:
     sdxl_tile: int = 1024
     sdxl_overlap: int = 128
     sdxl_seed: int = 42
+    # Ideogram 4.6 AI image edit (Image-tab jobs only — the video pipeline ignores these)
+    ideogram_enabled: bool = False
+    ideogram_prompt: str = ""
+    ideogram_variant: str = "fp8"
+    ideogram_steps: int = 12
+    ideogram_seed: int = 0
+    ideogram_snapback: bool = True
 
     # Artifact QA / restore (M4) — design.md §4.4 user controls
     qa_enabled: bool = True
@@ -195,6 +202,12 @@ class PipelineConfig:
             sdxl_tile=int(getattr(s, "sdxl_tile", 1024) or 1024),
             sdxl_overlap=int(getattr(s, "sdxl_overlap", 128) or 128),
             sdxl_seed=int(getattr(s, "sdxl_seed", 42) or 42),
+            ideogram_enabled=bool(getattr(s, "ideogram_enabled", False)),
+            ideogram_prompt=str(getattr(s, "ideogram_prompt", "") or ""),
+            ideogram_variant=str(getattr(s, "ideogram_variant", "fp8") or "fp8"),
+            ideogram_steps=int(getattr(s, "ideogram_steps", 12) or 12),
+            ideogram_seed=int(getattr(s, "ideogram_seed", 0) or 0),
+            ideogram_snapback=bool(getattr(s, "ideogram_snapback", True)),
             optimized_flow=bool(getattr(s, "optimized_flow", False)),
             preclean_enabled=bool(getattr(s, "preclean_enabled", False)),
             preclean_strength=float(getattr(s, "preclean_strength", 1.0) or 1.0),
@@ -400,6 +413,9 @@ class PipelineConfig:
         "hdr_enabled", "hdr_peak_nits",
         "audio_enhance_enabled", "audio_enhance_mode", "audio_denoise", "audio_source",
         "audio_sr_model", "audio_sr_steps", "audio_separator", "audio_overtone_variant", "audio_overtone_steps",
+        # image-only Ideogram 4.6 edit: never affects the video pipeline's chunks
+        "ideogram_enabled", "ideogram_prompt", "ideogram_variant", "ideogram_steps", "ideogram_seed",
+        "ideogram_snapback",
         "deflicker_enabled", "deflicker_size", "grain_enabled", "grain_strength",
         "depth_enabled", "depth_model", "depth_output", "depth_quality",
         "depth_window", "depth_post_upscale",

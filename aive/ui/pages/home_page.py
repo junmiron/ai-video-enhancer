@@ -516,10 +516,9 @@ class HomePage(QWidget):
         """The embedded Advanced groups shown on the current tab (video or image)."""
         return self.image_options if self._kind == "image" else self.video_options
 
-    def collect(self) -> dict:
-        """The settings fields the Home controls own (current options panel + Audio tab)."""
-        data = dict(self._panel().collect())
-        data.update({
+    def _audio_panel_fields(self) -> dict:
+        """The audio fields edited by the Audio-tab panel."""
+        return {
             "audio_enhance_enabled": bool(self.audio_enh_cb.isChecked()),
             "audio_enhance_mode": str(self.audio_full_mode_combo.currentData() or "denoise_upsample48k"),
             "audio_denoise": str(self.audio_denoise_combo.currentData() or "rnnoise_sh"),
@@ -529,7 +528,18 @@ class HomePage(QWidget):
             "audio_overtone_variant": str(self.audio_overtone_variant_combo.currentData() or "base"),
             "audio_overtone_steps": int(self.audio_overtone_steps_combo.currentData() or 2),
             "audio_output_format": str(self.audio_fmt_combo.currentData() or "m4a"),
-        })
+        }
+
+    def collect(self) -> dict:
+        """The settings fields the Home controls own — the panel of the CURRENT tab is the source.
+
+        The Audio-tab panel overrides the audio fields only while that tab is shown; on the Video
+        tab the embedded Advanced page owns the audio group (so unchecking "Enhance the audio
+        track" there is not overwritten by the hidden panel's stale value).
+        """
+        data = dict(self._panel().collect())
+        if self._kind == "audio":
+            data.update(self._audio_panel_fields())
         return data
 
     def _sync_audio_panel_state(self) -> None:

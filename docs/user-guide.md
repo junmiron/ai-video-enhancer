@@ -68,7 +68,8 @@ detail option).
    time; cancelling is safe — finished jobs are never touched.
 5. When done: the **Report** page shows what artifacts were found and fixed, and
    the **Preview** page lets you compare before/after frame-by-frame with artifact
-   markers on the timeline.
+   markers on the timeline. Single-image jobs open on the Preview page in an
+   image before/after view (source vs result, split slider).
 
 ### Media types
 
@@ -76,7 +77,7 @@ detail option).
 |---|---|---|---|
 | **Video** | mp4, mkv, mov, avi, webm, ts, m2ts, wmv, flv | the full video pipeline (upscale, interpolation, face, QA, widescreen, audio, 3D, depth) | video (`container`, `output_codec`, `crf`) |
 | **Audio** | mp3, wav, flac, m4a, aac, ogg, opus, wma, aiff | audio enhancement only: RNNoise / afftdn denoise, 48 kHz resample, loudnorm, AudioSR + Demucs/DeFormer stems | audio-only file (`audio_output_format`: m4a AAC 256k, flac, wav, mp3, opus) |
-| **Image** | png, jpg, webp, bmp, tif | the frame stages on the single image: widescreen, upscale (frame models + per-frame engines incl. SDXL HiRes Fix), face restoration, QA | PNG / JPEG / WebP (`image_output_format`, `image_quality`) |
+| **Image** | png, jpg, webp, bmp, tif | optional Ideogram 4.6 AI edit (prompt → same-size edit) first, then the frame stages on the single image: widescreen, upscale (frame models + per-frame engines incl. SDXL HiRes Fix), face restoration, QA | PNG / JPEG / WebP (`image_output_format`, `image_quality`) |
 
 **Video tab** — the full set of Advanced options, grouped exactly like the Advanced
 page: Upscale (Pass 1 / Pass 2 + scale), SDXL HiRes Fix, Temporal stability (optimized
@@ -102,10 +103,26 @@ Overtone variant + steps for the `overtone` mode, nothing extra for `upsample48k
 just convert the format. *Analyze & suggest* still works on the Audio tab.
 
 **Image tab** — the Advanced groups that apply to a single image: Upscale, SDXL HiRes
-Fix, Artifact detection & repair, Widescreen expansion, Face restoration and **Image
-output** (PNG / JPEG / WebP + quality). Its Preset combo lists the image presets:
-*Anime image x2*, *Photo restore x4*, *Old photo (face + denoise)*, *AI detail pass
-(SDXL HiRes Fix 1×)*.
+Fix, Artifact detection & repair, Widescreen expansion, Face restoration, **Ideogram 4.6
+AI edit** and **Image output** (PNG / JPEG / WebP + quality). Its Preset combo lists the
+image presets: *Anime image x2*, *Photo restore x4*, *Old photo (face + denoise)*, *AI
+detail pass (SDXL HiRes Fix 1×)*.
+
+**Ideogram 4.6 AI edit** (image files only, runs before upscale / face): tick *Enable
+Ideogram 4.6 AI edit*, write the **Edit prompt** (describe one change, e.g. "make the sky
+a sunset, keep everything else the same"), pick the **Variant** (`fp8` — 21 GB, default,
+or `nf4` — 14 GB, lowest VRAM), **Steps** (12 is the model's preset), **Seed**, and leave
+*Keep unedited pixels exact (snapback)* on so pixels the edit did not touch are copied
+from the source. The image comes back at the same size. When the job finishes the app
+opens the **Preview** page with the before/after split view.
+
+> The Ideogram 4.6 weights are **gated** on Hugging Face and the model is under the
+> Ideogram 4.6 Non-Commercial licence (commercial use only below US$1M annual revenue).
+> One-time setup: open https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-fp8 (or
+> `-nf4`) and click **Agree and access repository**, then run `hf auth login` (or set
+> `HF_TOKEN`), then `python engines/setup_engines.py ideogram` (add
+> `AIVE_IDEOGRAM_VARIANT=nf4` for the nf4 weights). Without the login the job stops with
+> a hint telling you exactly this. The bf16 repo (38 GB) does not fit a 32 GB GPU.
 
 ## Presets
 

@@ -249,6 +249,28 @@ def test_embedded_options_change_emits_and_round_trips(home):
     assert set(home.collect()) <= {f.name for f in dataclasses.fields(Settings)}
 
 
+def test_video_tab_audio_checkbox_is_not_overwritten_by_the_audio_panel(home):
+    """The hidden Audio-tab panel must not override audio fields edited on the Video tab."""
+    home.load(Settings(audio_enhance_enabled=True, audio_enhance_mode="loudnorm"))
+    home.show_tab("video")
+    assert home.audio_enh_cb.isChecked() is True  # panel reflects the setting
+    assert home.video_options.audio_enh_cb.isChecked() is True
+    # uncheck "Enhance the audio track" in the embedded Advanced audio group
+    home.video_options.audio_enh_cb.setChecked(False)
+    assert home.collect()["audio_enhance_enabled"] is False
+    # the Audio-tab panel is the source only while that tab is shown
+    home.show_tab("audio")
+    assert home.collect()["audio_enhance_enabled"] is True  # stale panel until reloaded
+    home.load(Settings(audio_enhance_enabled=False))
+    assert home.audio_enh_cb.isChecked() is False
+    assert home.collect()["audio_enhance_enabled"] is False
+    # and the other way: enabling on the Audio tab is visible on the Video tab after load
+    home.audio_enh_cb.setChecked(True)
+    home.load(Settings(**{**dataclasses.asdict(Settings()), "audio_enhance_enabled": True}))
+    home.show_tab("video")
+    assert home.video_options.audio_enh_cb.isChecked() is True
+
+
 def test_queue_filter_selection_and_current_path(home):
     rows = [
         {"path": "C:/x/clip.mp4", "kind": "video", "status": "pending", "detail": "", "info_text": "320×240 · 10 fps"},
@@ -339,8 +361,18 @@ def test_main_window_home_wiring(qapp, tmp_path):
         assert win.settings_page.audio_mode_combo.currentData() == "separate_sr_remix"
         assert win.home_page.audio_full_mode_combo.currentData() == "separate_sr_remix"
 
-        # a change in the embedded Video options patches settings + the Advanced page
+        # audio enhancement can be unchecked on the Video tab (not overwritten by the hidden panel)
         win.home_page.show_tab("video")
+        assert win.home_page.video_options.audio_enh_cb.isChecked() is True
+        win.home_page.video_options.audio_enh_cb.setChecked(False)
+        assert win.settings.audio_enhance_enabled is False
+        assert win.home_page.audio_enh_cb.isChecked() is False
+        assert win.settings_page.audio_enh_cb.isChecked() is False
+        win.home_page.video_options.audio_enh_cb.setChecked(True)
+        assert win.settings.audio_enhance_enabled is True
+        assert win.home_page.audio_enh_cb.isChecked() is True
+
+        # a change in the embedded Video options patches settings + the Advanced page
         win.home_page.video_options.sr_cb.setChecked(True)
         assert win.settings.sr_enabled is True
         assert win.settings_page.sr_cb.isChecked() is True
