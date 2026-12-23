@@ -11,12 +11,20 @@ APP_DISPLAY = "AI Video Enhancer"
 
 
 def _appdata_dir() -> Path:
-    base = os.environ.get("APPDATA") or str(Path.home())
+    """Settings / workspaces: %APPDATA% on Windows, $XDG_CONFIG_HOME (~/.config) elsewhere."""
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or str(Path.home())
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(base) / APP_NAME
 
 
 def _localappdata_dir() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    """Caches / models / engines: %LOCALAPPDATA% on Windows, $XDG_DATA_HOME (~/.local/share)."""
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    else:
+        base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
     return Path(base) / APP_NAME
 
 

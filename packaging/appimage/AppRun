@@ -1,0 +1,9 @@
+#!/bin/sh
+# AppRun for the AI Video Enhancer AppImage.
+#
+# The AppImage is a single read-only file: first run provisions the runtime (portable
+# Python via uv, PyTorch/TensorRT wheels, the app source) into
+# $XDG_DATA_HOME/ai-video-enhancer/_internal (~/.local/share/ai-video-enhancer) and then
+# starts the app; later runs start the app directly.  See packaging/launcher.py.
+HERE="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+exec "$HERE/usr/bin/ai-video-enhancer" "$@"

@@ -4,4 +4,4 @@ Pipeline: ingest -> scene split -> dedup -> interpolate -> upscale -> artifact Q
 M0/M1 scope: core pipeline, FFmpeg I/O, checkpointing, model manager, inference backend layer.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

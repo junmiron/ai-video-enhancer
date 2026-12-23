@@ -52,8 +52,13 @@ def find_ffmpeg() -> str:
     if not exe:
         raise RuntimeError(
             "ffmpeg not found on PATH or in the bundled ffmpeg folder. Install FFmpeg "
-            "(full build) and add it to PATH, or place ffmpeg.exe under tools\\ffmpeg "
-            "(dev) / <app>\\ffmpeg (installed)."
+            "(full build) and add it to PATH "
+            + (
+                "(e.g. `sudo apt install ffmpeg` / `sudo pacman -S ffmpeg`), or place it in tools/ffmpeg "
+                "(dev) / <app>/ffmpeg (installed)."
+                if sys.platform != "win32"
+                else "or place ffmpeg.exe under tools\\ffmpeg (dev) / <app>\\ffmpeg (installed)."
+            )
         )
     return exe
 
@@ -63,8 +68,13 @@ def find_ffprobe() -> str:
     if not exe:
         raise RuntimeError(
             "ffprobe not found on PATH or in the bundled ffmpeg folder. Install FFmpeg "
-            "(full build) and add it to PATH, or place ffprobe.exe under tools\\ffmpeg "
-            "(dev) / <app>\\ffmpeg (installed)."
+            "(full build) and add it to PATH "
+            + (
+                "(e.g. `sudo apt install ffmpeg` / `sudo pacman -S ffmpeg`), or place it in tools/ffmpeg "
+                "(dev) / <app>/ffmpeg (installed)."
+                if sys.platform != "win32"
+                else "or place ffprobe.exe under tools\\ffmpeg (dev) / <app>\\ffmpeg (installed)."
+            )
         )
     return exe
 

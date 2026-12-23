@@ -120,9 +120,9 @@ output on top.
 
 ## Get it
 
-### Option 1 — launcher (recommended, small download)
+### Option 1 — Windows launcher (recommended, small download)
 
-Download `ai-video-enhancer.exe` from
+Download `ai-video-enhancer-0.2.0-win-x64.exe` from
 [Releases](https://github.com/junmiron/ai-video-enhancer/releases) and keep it in a
 folder (e.g. `D:\Apps\ai-video-enhancer\`). Double-click it.
 
@@ -146,7 +146,36 @@ Requirements: Windows 10/11 x64, internet on first run, an NVIDIA GPU with a cur
 driver for the AI stages. Models are cached in
 `%LOCALAPPDATA%\ai-video-enhancer\models\`; FFmpeg is taken from PATH or `tools\ffmpeg\`.
 
-### Option 2 — offline bundle (no internet after download)
+### Option 2 — Linux AppImage (recommended, small download)
+
+Download `ai-video-enhancer-0.2.0-linux-x86_64.AppImage` from
+[Releases](https://github.com/junmiron/ai-video-enhancer/releases), make it executable and run it:
+
+```bash
+chmod +x ai-video-enhancer-0.2.0-linux-x86_64.AppImage
+./ai-video-enhancer-0.2.0-linux-x86_64.AppImage
+```
+
+- The AppImage is one ~38 MB file (it needs FUSE; without `libfuse2` run it as
+  `APPIMAGE_EXTRACT_AND_RUN=1 ./ai-video-enhancer-0.2.0-linux-x86_64.AppImage`).
+  **First run** provisions the same runtime as the Windows launcher into
+  `~/.local/share/ai-video-enhancer/_internal` (portable Python 3.14 via uv, the pinned wheel set
+  chosen from an `nvidia-smi` probe — torch 2.12.1+cu132 + TensorRT 11.1 on an NVIDIA GPU with
+  driver r580+, or the CPU-only set with no CUDA/TensorRT packages when there is no NVIDIA GPU —
+  and the app source), then starts the app with the **“Choose models to download”** dialog.
+- **Later runs** start the app directly. A newer AppImage refreshes only
+  `~/.local/share/ai-video-enhancer/_internal/app` (wheels and models stay).
+  `./ai-video-enhancer-0.2.0-linux-x86_64.AppImage --repair` rebuilds a broken runtime;
+  `--setup-only`, `--no-launch`, `--lock cpu|cu132`, `--runtime-dir <dir>` work as on Windows.
+- Requirements: x86_64 Linux, internet on first run, **FFmpeg on PATH**
+  (`sudo apt install ffmpeg` / `sudo pacman -S ffmpeg`), an NVIDIA GPU with driver r580+ for the
+  AI stages (CUDA comes from the PyTorch wheels — no system CUDA toolkit needed). Models are
+  cached in `~/.local/share/ai-video-enhancer/models/`; GPU engines
+  (`python engines/setup_engines.py …`, run from `_internal/app/engines` or the repo) install
+  their own Linux venvs under `~/.local/share/ai-video-enhancer/engines/`.
+- The Linux build is x86_64 (glibc) only.
+
+### Option 3 — offline bundle (Windows, no internet after download)
 
 The classic PyInstaller bundle is still published as
 `ai-video-enhancer-<ver>-win-x64.zip` **split parts** (GitHub caps assets at 2 GB; the
@@ -166,7 +195,7 @@ tar -xf ai-video-enhancer-0.1.0-win-x64.zip
 Run `ai-video-enhancer\ai-video-enhancer.exe`. FFmpeg is bundled inside the folder; model
 weights download on first use.
 
-### Option 3 — build from source
+### Option 4 — build from source
 
 Prerequisites:
 
@@ -187,11 +216,16 @@ pip install -e .                 # numpy, opencv, torch (CUDA), tensorrt, PySide
 python run_gui.py                # run from source (python run_gui.py --first-run opens the model chooser)
 ```
 
-Build the launcher (small single exe) or the offline bundle (~5.9 GB):
+Build the launcher (small single exe), the offline bundle (~5.9 GB) or the Linux AppImage:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File packaging\build_launcher.ps1   # -> dist\launcher\ai-video-enhancer.exe
 powershell -ExecutionPolicy Bypass -File packaging\build.ps1            # -> dist\ai-video-enhancer\ (offline)
+```
+
+```bash
+# inside WSL or a Linux box (python3 3.14 with tkinter, network)
+bash packaging/build_appimage.sh    # -> dist/ai-video-enhancer-<ver>-linux-x86_64.AppImage
 ```
 
 See [packaging/BUILD.md](<packaging/BUILD.md>) for the lock files, runtime layout and

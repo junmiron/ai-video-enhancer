@@ -1,11 +1,12 @@
-# Building the Windows package
+# Building the packages (Windows launcher + Linux AppImage)
 
 Two ways to ship the app. **The launcher is the primary download**; the PyInstaller
 onedir bundle stays as an offline alternative.
 
 | Artifact | Build | Path | Size | What it is |
 |---|---|---|---|---|
-| **Launcher / first-run setup** (recommended) | `build_launcher.ps1` | `dist/launcher/ai-video-enhancer.exe` | ~28 MB, one file | Small exe + Tk setup window. First run creates `_internal\` next to it: portable CPython (uv), hash-pinned wheels (`requirements-cu132.lock` or `requirements-cpu.lock`), the app source; then starts the app with `--first-run` → *Choose models to download* dialog. Later runs start the app directly; `--repair` rebuilds `_internal`. |
+| **Launcher / first-run setup** (Windows, recommended) | `build_launcher.ps1` | `dist/launcher/ai-video-enhancer.exe` | ~28 MB, one file | Small exe + Tk setup window. First run creates `_internal\` next to it: portable CPython (uv), hash-pinned wheels (`requirements-cu132.lock` or `requirements-cpu.lock`), the app source; then starts the app with `--first-run` → *Choose models to download* dialog. Later runs start the app directly; `--repair` rebuilds `_internal`. |
+| **Linux AppImage** (recommended) | `build_appimage.sh` (WSL/Linux) | `dist/ai-video-enhancer-<ver>-linux-x86_64.AppImage` | ~38 MB, one file | The same launcher compiled for Linux and wrapped in an AppImage (type 2). First run provisions the runtime into `~/.local/share/ai-video-enhancer/_internal` (`requirements-cu132-linux.lock` or `requirements-cpu-linux.lock`) and starts the app; later runs start it directly. |
 | Offline bundle | `build.ps1` | `dist/ai-video-enhancer/` | ~5.9 GB folder | PyInstaller **onedir**: everything (Python, torch+TensorRT, Qt) inside `_internal\`; `ai-video-enhancer.exe` does not run without the folder next to it. Split ZIP parts for GitHub Releases (<2 GB each). |
 | Installer (offline) | `build.ps1` | `packaging/output/ai-video-enhancer-setup-<ver>.exe` | ~ GBs | Inno Setup wrapper around the offline bundle + FFmpeg. |
 
@@ -38,8 +39,8 @@ What it does:
 
 | File | Picked when | Contents |
 |---|---|---|
-| `packaging/requirements-cu132.lock` | NVIDIA GPU with driver **r580+** (CUDA 13.x) | torch 2.12.1+cu132, torchvision 0.27.1+cu132, tensorrt 11.1 (+ tensorrt-cu13 libs), onnxruntime, PySide6, opencv, … |
-| `packaging/requirements-cpu.lock` | **no NVIDIA GPU** | torch 2.12.1+cpu, torchvision+cpu, onnxruntime, PySide6, opencv, … — **no CUDA packages at all** (no tensorrt / CUDA wheels / xformers) |
+| `packaging/requirements-cu132.lock` / `-linux.lock` | NVIDIA GPU with driver **r580+** (CUDA 13.x) | torch 2.12.1+cu132, torchvision 0.27.1+cu132, tensorrt 11.1 (+ tensorrt-cu13 libs), onnxruntime, PySide6, opencv, … |
+| `packaging/requirements-cpu.lock` / `-linux.lock` | **no NVIDIA GPU** | torch 2.12.1+cpu, torchvision+cpu, onnxruntime, PySide6, opencv, … — **no CUDA packages at all** (no tensorrt / CUDA wheels / xformers) |
 
 - Compiled from `packaging/requirements.in` (+ `requirements-cu132.in` adds `tensorrt==11.1.0.106`,
   overrides pin the torch build) with:
@@ -49,11 +50,36 @@ What it does:
       --index-url https://download.pytorch.org/whl/cu132 --extra-index-url https://pypi.org/simple `
       --override packaging/overrides-cu132.txt -o packaging/requirements-cu132.lock
   # CPU: --index-url https://download.pytorch.org/whl/cpu ... --override packaging/overrides-cpu.txt
+  # Linux: same with --python-platform x86_64-unknown-linux-gnu and -o packaging/requirements-<set>-linux.lock
   ```
+  The `-linux.lock` files are embedded in the AppImage launcher (their bundled resource
+  names are `requirements-<set>-linux.lock`; `launcher.LOCK_FILES` maps per platform).
 - An NVIDIA GPU whose driver is **older than r580** stops setup with a driver-update
   message — never a silent CPU fallback. `--lock cpu|cu132` forces a set (testing).
 - The app has no working CPU inference path: without CUDA it shows the
   "No NVIDIA GPU detected" banner and hides the TensorRT/ONNX backends.
+
+### Linux AppImage (`build_appimage.sh`)
+
+```bash
+# inside WSL (Arch here: pacman -S tk) or a Linux box with python3 3.14 + tkinter
+bash packaging/build_appimage.sh
+```
+
+1. **uv (linux)** — fetches `uv 0.13.7` (`uv-x86_64-unknown-linux-gnu.tar.gz`, sha256
+   `c5221ff4…4196d83`) into `packaging/build/uv` (skipped if present).
+2. **app.zip** — `python3 packaging/make_app_zip.py` (same file as on Windows).
+3. **PyInstaller onefile** (`packaging/launcher.spec`, platform-aware: embeds `uv`, the `-linux.lock`
+   files) with a build venv at `/tmp/aive-pyi-venv` → `dist/launcher-linux/ai-video-enhancer`.
+4. **AppDir + appimagetool** (`packaging/appimage/AppRun`, `.desktop`, `assets/ai-video-enhancer-256.png`)
+   → `dist/ai-video-enhancer-<ver>-linux-x86_64.AppImage` (type 2, zstd; `appimagetool` cached in
+   `packaging/build/`, run with `APPIMAGE_EXTRACT_AND_RUN=1` so no FUSE is needed to build).
+
+The Linux launcher keeps `_internal` in `$XDG_DATA_HOME/ai-video-enhancer` (default
+`~/.local/share/ai-video-enhancer`) because the AppImage mount is read-only; the app's XDG dirs
+(`~/.config/ai-video-enhancer` settings, `~/.local/share/ai-video-enhancer/{models,engines}`) sit
+beside it. Verified in WSL (`--lock cpu`: python 3.14.10, torch 2.12.1+cpu, PySide6 6.9.3,
+`run_gui.py` offscreen smoke; default lock on the RTX 5090: cu132 + tensorrt, `cuda=true`).
 
 ### Runtime layout (created at first run, next to the exe)
 

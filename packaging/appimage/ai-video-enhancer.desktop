@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=AI Video Enhancer
+GenericName=AI video & image enhancer
+Comment=Local AI video enhancer: frame interpolation, upscaling, face restoration, audio tools, AI image edit
+Exec=ai-video-enhancer
+Icon=ai-video-enhancer
+Terminal=false
+Categories=AudioVideo;Video;Graphics;
+Keywords=video;upscale;interpolation;enhance;AI;ffmpeg;
+StartupNotify=true

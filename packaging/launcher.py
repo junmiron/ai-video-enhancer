@@ -2,16 +2,21 @@
 
 One small executable that is both the installer and the day-to-day launcher::
 
-    ai-video-enhancer.exe              first run  -> provisions _internal/, starts the app (--first-run)
-    ai-video-enhancer.exe              later runs -> starts the app directly
-    ai-video-enhancer.exe --repair     rebuilds venv/app (keeps portable python + uv cache)
-    ai-video-enhancer.exe --setup-only provision, print nothing, exit 0/1/2 (automation)
-    ai-video-enhancer.exe --lock cpu   force a wheel set (testing)
+    ai-video-enhancer            first run  -> provisions _internal/, starts the app (--first-run)
+    ai-video-enhancer            later runs -> starts the app directly
+    ai-video-enhancer --repair   rebuilds venv/app (keeps portable python + uv cache)
+    ai-video-enhancer --setup-only provision, print nothing, exit 0/1/2 (automation)
+    ai-video-enhancer --lock cpu force a wheel set (testing)
 
-Layout created next to the exe (or --runtime-dir)::
+Layout created at the runtime dir (``--runtime-dir``)::
+
+    Windows: [folder of the exe]\\_internal\\   (keep the exe and _internal\\ together)
+    Linux:   $XDG_DATA_HOME/ai-video-enhancer/_internal   (~/.local/share/ai-video-enhancer)
+             -- the Windows build ships as one .exe, Linux as one .AppImage; the AppImage
+             mount is read-only, so the runtime goes to the user's data dir.
 
     _internal/
-        uv.exe                 uv 0.13.7 (bundled in the exe, copied out once)
+        uv.exe | uv            uv 0.13.7 (bundled in the exe/AppImage, copied out once)
         python/                portable CPython (uv python install 3.14)
         venv/                  uv venv with the pinned wheel set
         app/                   aive/ + run_gui.py + assets/ (from the bundled app.zip)
@@ -49,14 +54,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 APP_NAME = "AI Video Enhancer"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 PYTHON_SERIES = "3.14"
 UV_VERSION = "0.13.7"
 MIN_CUDA_DRIVER_MAJOR = 580  # CUDA 13.x wheels need NVIDIA driver r580 or newer
 CUDA_INDEX = "https://download.pytorch.org/whl/cu132"
 CPU_INDEX = "https://download.pytorch.org/whl/cpu"
 PYPI_INDEX = "https://pypi.org/simple"
-LOCK_FILES = {"cu132": "requirements-cu132.lock", "cpu": "requirements-cpu.lock"}
+_IS_WIN = sys.platform == "win32"
+UV_BIN_NAME = "uv.exe" if _IS_WIN else "uv"
+LOCK_FILES = {
+    "cu132": "requirements-cu132.lock" if _IS_WIN else "requirements-cu132-linux.lock",
+    "cpu": "requirements-cpu.lock" if _IS_WIN else "requirements-cpu-linux.lock",
+}
 
 _CREATE_NO_WINDOW = 0x08000000
 _DETACHED_PROCESS = 0x00000008
@@ -86,8 +96,27 @@ def is_frozen() -> bool:
 
 
 def exe_dir() -> Path:
-    """Directory that holds the exe (dev: the packaging directory)."""
+    """Directory that holds the exe (dev: the packaging directory).
+
+    Windows: the exe sits in a writable folder, so ``_internal`` lives next to it.
+    Linux (AppImage): the exe is inside the read-only AppImage mount -- use
+    :func:`default_runtime_dir` instead (an XDG data dir).
+    """
     return Path(sys.executable).resolve().parent if is_frozen() else Path(__file__).resolve().parent
+
+
+def default_runtime_dir() -> Path:
+    """Folder that holds ``_internal`` when ``--runtime-dir`` is not given.
+
+    Windows: next to the exe (keep the exe and ``_internal`` together).
+    Linux: ``$XDG_DATA_HOME/ai-video-enhancer`` (default ``~/.local/share/ai-video-enhancer``);
+    an AppImage is a single read-only file, and this is also where the app keeps its models
+    and engine venvs.
+    """
+    if _IS_WIN:
+        return exe_dir()
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / "ai-video-enhancer"
 
 
 def resource_path(name: str) -> Path:
@@ -110,17 +139,31 @@ def resource_path(name: str) -> Path:
 
 
 def paths(internal: Path) -> dict:
+    if _IS_WIN:
+        venv_python = internal / "venv" / "Scripts" / "python.exe"
+        venv_pythonw = internal / "venv" / "Scripts" / "pythonw.exe"
+    else:
+        venv_python = internal / "venv" / "bin" / "python"
+        venv_pythonw = venv_python
     return {
         "internal": internal,
-        "uv": internal / "uv.exe",
+        "uv": internal / UV_BIN_NAME,
         "python_dir": internal / "python",
         "venv": internal / "venv",
-        "venv_python": internal / "venv" / "Scripts" / "python.exe",
-        "venv_pythonw": internal / "venv" / "Scripts" / "pythonw.exe",
+        "venv_python": venv_python,
+        "venv_pythonw": venv_pythonw,
         "app": internal / "app",
         "stamp": internal / "stamp.json",
         "log": internal / "setup.log",
     }
+
+
+def site_packages_dir(venv: Path) -> Path:
+    """site-packages of a venv: ``Lib/site-packages`` (Windows) or ``lib/python*/site-packages``."""
+    if _IS_WIN:
+        return venv / "Lib" / "site-packages"
+    hits = sorted(venv.glob("lib/python*/site-packages"))
+    return hits[0] if hits else venv / "lib" / "python3.14" / "site-packages"
 
 
 # --------------------------------------------------------------------------- GPU gate
@@ -129,7 +172,7 @@ def paths(internal: Path) -> dict:
 def probe_gpu() -> dict | None:
     """``{"name", "driver", "driver_major", "vram_gb"}`` for the first NVIDIA GPU, or None."""
     exe = shutil.which("nvidia-smi")
-    if not exe:
+    if not exe and _IS_WIN:
         cand = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvidia-smi.exe"
         exe = str(cand) if cand.exists() else None
     if not exe:
@@ -140,7 +183,7 @@ def probe_gpu() -> dict | None:
             capture_output=True,
             text=True,
             timeout=20,
-            creationflags=_CREATE_NO_WINDOW,
+            creationflags=_CREATE_NO_WINDOW if _IS_WIN else 0,
             stdin=subprocess.DEVNULL,
         )
     except Exception:  # noqa: BLE001 - any failure means "no usable GPU"
@@ -208,7 +251,7 @@ def _run(cmd: list, env: dict, log, cwd: Path | None = None) -> tuple[int, list[
             text=True,
             encoding="utf-8",
             errors="replace",
-            creationflags=_CREATE_NO_WINDOW,
+            creationflags=_CREATE_NO_WINDOW if _IS_WIN else 0,
         )
     except OSError as exc:
         log(f"  ! could not start: {exc}")
@@ -229,10 +272,14 @@ def _run(cmd: list, env: dict, log, cwd: Path | None = None) -> tuple[int, list[
 
 
 def find_managed_python(python_dir: Path) -> str | None:
-    """python.exe of the uv-managed portable CPython under ``_internal/python``."""
+    """Interpreter of the uv-managed portable CPython under ``_internal/python``.
+
+    Windows: ``cpython-*-windows-*-none/python.exe``; Linux: ``cpython-*-linux-*/bin/python3``.
+    """
     if not python_dir.is_dir():
         return None
-    for cand in sorted(python_dir.glob("cpython-*-windows-*-none/python.exe")):
+    pattern = "cpython-*-windows-*-none/python.exe" if _IS_WIN else "cpython-*/bin/python3"
+    for cand in sorted(python_dir.glob(pattern)):
         if cand.is_file():
             return str(cand)
     return None
@@ -338,7 +385,11 @@ def provision(
     # -- 2. uv ---------------------------------------------------------------------
     if not p["uv"].exists():
         st("Unpacking uv…")
-        shutil.copyfile(resource_path("uv.exe"), p["uv"])
+        shutil.copyfile(resource_path(UV_BIN_NAME), p["uv"])
+        try:
+            p["uv"].chmod(0o755)
+        except OSError:
+            pass
         log(f"uv copied to {p['uv']}")
 
     # -- 3. portable python (managed by uv, inside _internal/python; never a system python) --
@@ -350,7 +401,9 @@ def provision(
             raise SetupError("uv python install failed:\n" + "\n".join(tail[-8:]))
         py = find_managed_python(p["python_dir"])
         if py is None:
-            raise SetupError(f"uv python install succeeded but no python.exe was found under {p['python_dir']}")
+            raise SetupError(
+                f"uv python install succeeded but no Python interpreter was found under {p['python_dir']}"
+            )
     log(f"python: {py}")
 
     # -- 4. venv ---------------------------------------------------------------------
@@ -363,7 +416,7 @@ def provision(
             raise SetupError("uv venv failed:\n" + "\n".join(tail[-8:]))
 
     # -- 5. wheels -------------------------------------------------------------------
-    pkg_dir = p["venv"] / "Lib" / "site-packages"
+    pkg_dir = site_packages_dir(p["venv"])
     marker = pkg_dir / ".aive_wheel_set"
     lock_name = LOCK_FILES[lock_set]
     lock_path = resource_path(lock_name)
@@ -451,13 +504,22 @@ def launch_app(internal: Path, first_run: bool = False) -> int:
     args = [str(exe), str(p["app"] / "run_gui.py")]
     if first_run:
         args.append("--first-run")
-    subprocess.Popen(
-        args,
-        cwd=str(p["app"]),
-        creationflags=_DETACHED_PROCESS | _CREATE_NEW_PROCESS_GROUP | _CREATE_NO_WINDOW,
-        close_fds=True,
-        stdin=subprocess.DEVNULL,
-    )
+    if _IS_WIN:
+        subprocess.Popen(
+            args,
+            cwd=str(p["app"]),
+            creationflags=_DETACHED_PROCESS | _CREATE_NEW_PROCESS_GROUP | _CREATE_NO_WINDOW,
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+        )
+    else:
+        subprocess.Popen(
+            args,
+            cwd=str(p["app"]),
+            start_new_session=True,
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+        )
     return 0
 
 
@@ -498,14 +560,18 @@ def run_gui_setup(internal: Path, lock: str | None, auto_launch: bool, force: bo
     frame = ttk.Frame(root, padding=14)
     frame.pack(fill="both", expand=True)
 
-    title = ttk.Label(frame, text="Setting up AI Video Enhancer", font=("Segoe UI", 14, "bold"))
+    title = ttk.Label(
+        frame,
+        text="Setting up AI Video Enhancer",
+        font=("Segoe UI", 14, "bold") if _IS_WIN else ("DejaVu Sans", 14, "bold"),
+    )
     title.pack(anchor="w")
     hint = ttk.Label(
         frame,
         text=(
-            f"The first run creates the _internal folder next to the exe (portable Python, "
-            f"PyTorch / TensorRT wheels, app files). This downloads several GB and can take a few minutes. "
-            f"Models are chosen inside the app afterwards."
+            "The first run creates the runtime folder (_internal: portable Python, "
+            "PyTorch / TensorRT wheels, app files). This downloads several GB and can take a few minutes. "
+            "Models are chosen inside the app afterwards."
         ),
         wraplength=660,
         justify="left",
@@ -518,7 +584,9 @@ def run_gui_setup(internal: Path, lock: str | None, auto_launch: bool, force: bo
     bar = ttk.Progressbar(frame, mode="indeterminate")
     bar.pack(fill="x", pady=(4, 8))
 
-    logbox = scrolledtext.ScrolledText(frame, height=14, font=("Consolas", 9), state="disabled")
+    logbox = scrolledtext.ScrolledText(
+        frame, height=14, font=("Consolas", 9) if _IS_WIN else ("DejaVu Sans Mono", 9), state="disabled"
+    )
     logbox.pack(fill="both", expand=True)
 
     btns = ttk.Frame(frame)
@@ -630,10 +698,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-launch", action="store_true", help="after setup, do not start the app")
     parser.add_argument("--repair", action="store_true", help="discard venv/app/stamp and provision again")
     parser.add_argument("--lock", choices=["cu132", "cpu"], default=None, help="force a wheel set (testing)")
-    parser.add_argument("--runtime-dir", default=None, help="directory that holds _internal (default: next to the exe)")
+    parser.add_argument(
+        "--runtime-dir",
+        default=None,
+        help="directory that holds _internal (default: next to the exe on Windows, "
+        "~/.local/share/ai-video-enhancer on Linux)",
+    )
     args = parser.parse_args(argv)
 
-    internal = (Path(args.runtime_dir) if args.runtime_dir else exe_dir()) / "_internal"
+    internal = (Path(args.runtime_dir) if args.runtime_dir else default_runtime_dir()) / "_internal"
     if args.repair:
         purge(internal)
 

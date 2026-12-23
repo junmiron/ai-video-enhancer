@@ -1,0 +1,4 @@
+# Shell scripts inside the Windows checkout must stay LF (they run in WSL/Linux)
+*.sh text eol=lf
+packaging/appimage/AppRun text eol=lf
+packaging/appimage/*.desktop text eol=lf
