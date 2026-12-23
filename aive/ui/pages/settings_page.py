@@ -64,7 +64,7 @@ GROUP_FACE = "Face restoration & enhancement"
 GROUP_DEPTH = "Depth map & 2D-to-3D Stereoscopy"
 GROUP_OUTPUT = "Output"
 GROUP_IMAGE_OUTPUT = "Image output"
-GROUP_IDEOGRAM = "Ideogram 4.6 AI edit"
+GROUP_IDEOGRAM = "AI image edit (Ideogram 4.6 / Qwen-Image-Edit 2511)"
 GROUP_LTX = "LTX-2.5 video upscale"
 GROUP_AUDIO = "Audio enhancement (denoise / 48 kHz / loudness / Demucs + AudioSR)"
 GROUP_ADVANCED = "Advanced"
@@ -76,6 +76,10 @@ IMAGE_GROUPS = (
     GROUP_UPSCALE, GROUP_SDXL, GROUP_ARTIFACTS, GROUP_WIDESCREEN, GROUP_FACE, GROUP_IDEOGRAM,
     GROUP_IMAGE_OUTPUT,
 )
+
+
+#: default Steps per AI image edit model (the Model combo moves the Steps spin between these)
+_AI_EDIT_STEP_DEFAULTS = {"ideogram": 12, "qwen": 40}
 
 
 def audio_mode_gates(mode: str) -> dict[str, bool]:
@@ -809,22 +813,38 @@ class SettingsPage(QWidget):
         gl.addLayout(hdr_row)
         lay.addWidget(g)
 
-        # -- Ideogram 4.6 AI image edit --------------------------------------------
+        # -- AI image edit (Ideogram 4.6 / Qwen-Image-Edit-2511) -------------------
         g, gl = _group(GROUP_IDEOGRAM)
         id_r1 = QHBoxLayout()
-        self.ideogram_cb = QCheckBox("Enable Ideogram 4.6 AI edit (image files: edits the image first)")
+        self.ideogram_cb = QCheckBox("Enable AI image edit (image files: edits the image first)")
         self.ideogram_cb.setToolTip(
-            "Runs ideogram-ai/Ideogram-4.6-dev (9.3B flow-matching DiT, Qwen3-VL text encoder, 12 steps, "
-            "no classifier-free guidance) as an image edit pass before upscale / face: describe one change "
-            "and the model keeps the rest (snapback restores the pixels the edit did not change).\n"
-            "Weights are gated on Hugging Face, under the Ideogram 4.6 Non-Commercial licence: accept the "
-            "licence on the model page, run `hf auth login` (or set HF_TOKEN), then "
-            "`python engines/setup_engines.py ideogram`.\n"
+            "Runs an AI image editor as a pass before widescreen / upscale / face: describe one change and the "
+            "model keeps the rest.\n"
+            "Model (below): Ideogram 4.6 dev (gated weights, Ideogram Non-Commercial licence, 12 steps) or "
+            "Qwen-Image-Edit-2511 (Apache-2.0, 20B MMDiT, 40 steps, true CFG 4.0, NF4 transformer).\n"
             "Image-tab jobs only — the video pipeline ignores this group."
         )
         id_r1.addWidget(self.ideogram_cb)
         id_r1.addStretch(1)
         gl.addLayout(id_r1)
+
+        id_r0 = QHBoxLayout()
+        self.ai_edit_model_lbl = QLabel("Model:")
+        id_r0.addWidget(self.ai_edit_model_lbl)
+        self.ai_edit_model_combo = _tight(QComboBox(), 24)
+        self.ai_edit_model_combo.addItem("Ideogram 4.6 dev — non-commercial, 12 steps", "ideogram")
+        self.ai_edit_model_combo.addItem("Qwen-Image-Edit 2511 — Apache-2.0, 40 steps, NF4", "qwen")
+        self.ai_edit_model_combo.setToolTip(
+            "Ideogram 4.6 dev (ideogram-ai/Ideogram-4.6-dev): 9.3B flow-matching DiT + Qwen3-VL text encoder, "
+            "12 steps, no CFG, snapback keeps unedited pixels; weights gated on Hugging Face (accept the licence, "
+            "hf auth login, then python engines/setup_engines.py ideogram).\n"
+            "Qwen-Image-Edit-2511 (Qwen/Qwen-Image-Edit-2511): 20B MMDiT + Qwen2.5-VL-7B text encoder, 40 steps, "
+            "true CFG 4.0, 4-bit NF4 transformer (components offloaded one at a time to the GPU); weights are "
+            "public Apache-2.0 (~58 GB, python engines/setup_engines.py qwen)."
+        )
+        id_r0.addWidget(self.ai_edit_model_combo, 1)
+        self._ai_model_prev = "ideogram"
+        gl.addLayout(id_r0)
 
         id_r2 = QHBoxLayout()
         self.ideogram_prompt_lbl = QLabel("Edit prompt:")
@@ -843,17 +863,19 @@ class SettingsPage(QWidget):
         self.ideogram_variant_combo.addItem("fp8 — 21 GB, fits 32 GB VRAM", "fp8")
         self.ideogram_variant_combo.addItem("nf4 — 14 GB, lowest VRAM", "nf4")
         self.ideogram_variant_combo.setToolTip(
-            "Weight checkpoint: fp8 (weight-only float8, default) or nf4 (bitsandbytes 4-bit, least VRAM). "
-            "The bf16 repo (38 GB) does not fit a 32 GB card."
+            "Ideogram 4.6 weight checkpoint: fp8 (weight-only float8, default) or nf4 (bitsandbytes 4-bit, least "
+            "VRAM). The bf16 repo (38 GB) does not fit a 32 GB card."
         )
         id_r3.addWidget(self.ideogram_variant_combo)
         self.ideogram_steps_lbl = QLabel("Steps:")
         id_r3.addWidget(self.ideogram_steps_lbl)
         self.ideogram_steps_spin = QSpinBox()
-        self.ideogram_steps_spin.setRange(4, 30)
+        self.ideogram_steps_spin.setRange(4, 100)
         self.ideogram_steps_spin.setValue(12)
         self.ideogram_steps_spin.setToolTip(
-            "Sampling steps; the model's preset is V4_6_TURBO_12 (12 steps, no classifier-free guidance)."
+            "Sampling steps for the selected model: Ideogram's preset is V4_6_TURBO_12 (12 steps, no CFG); "
+            "Qwen-Image-Edit-2511's model card uses 40 steps. Switching the Model moves this spin to that "
+            "model's default unless you changed it."
         )
         id_r3.addWidget(self.ideogram_steps_spin)
         self.ideogram_seed_lbl = QLabel("Seed:")
@@ -866,12 +888,25 @@ class SettingsPage(QWidget):
         gl.addLayout(id_r3)
 
         id_r4 = QHBoxLayout()
-        self.ideogram_snapback_cb = QCheckBox("Keep unedited pixels exact (snapback)")
+        self.ideogram_snapback_cb = QCheckBox("Keep unedited pixels exact (snapback, Ideogram)")
         self.ideogram_snapback_cb.setChecked(True)
         self.ideogram_snapback_cb.setToolTip(
-            "Restore the pixels the prompt did not change from the input image; untick for the raw model output."
+            "Ideogram only: restore the pixels the prompt did not change from the input image; untick for the "
+            "raw model output."
         )
         id_r4.addWidget(self.ideogram_snapback_cb)
+        self.qwen_guidance_lbl = QLabel("Guidance (true CFG):")
+        id_r4.addWidget(self.qwen_guidance_lbl)
+        self.qwen_guidance_spin = QDoubleSpinBox()
+        self.qwen_guidance_spin.setRange(1.0, 10.0)
+        self.qwen_guidance_spin.setSingleStep(0.5)
+        self.qwen_guidance_spin.setDecimals(1)
+        self.qwen_guidance_spin.setValue(4.0)
+        self.qwen_guidance_spin.setToolTip(
+            "Qwen-Image-Edit-2511 true_cfg_scale (the model card's value is 4.0, with negative prompt ' '); "
+            "lower = closer to the source, higher = follows the prompt more strongly."
+        )
+        id_r4.addWidget(self.qwen_guidance_spin)
         id_r4.addStretch(1)
         gl.addLayout(id_r4)
         lay.addWidget(g)
@@ -1116,7 +1151,7 @@ class SettingsPage(QWidget):
             self.audio_mode_combo, self.audio_denoise_combo,
             self.audio_sr_model_combo, self.audio_sr_steps_combo, self.audio_separator_combo,
             self.audio_overtone_variant_combo, self.audio_overtone_steps_combo,
-            self.ideogram_variant_combo, self.ltx_mode_combo, self.ltx_scale_combo,
+            self.ideogram_variant_combo, self.ai_edit_model_combo, self.ltx_mode_combo, self.ltx_scale_combo,
         ):
             w.currentIndexChanged.connect(lambda _i: self._on_change())
         for w in (self.dedup_spin, self.crf_spin, self.stereo_sep_spin, self.stereo_conv_spin, self.face_fidelity_spin,
@@ -1125,7 +1160,8 @@ class SettingsPage(QWidget):
                   self.lanczos_blend_spin, self.deflicker_size_spin, self.grain_strength_spin,
                   self.face_smooth_spin, self.face_anchor_spin, self.face_preclean_spin,
                   self.image_quality_spin, self.ideogram_steps_spin, self.ideogram_seed_spin,
-                  self.ltx_window_spin, self.ltx_tiles_spin, self.ws_outpaint_strength_spin):
+                  self.ltx_window_spin, self.ltx_tiles_spin, self.ws_outpaint_strength_spin,
+                  self.qwen_guidance_spin):
             w.valueChanged.connect(self._on_change)
         for w in (
             self.sr_cb, self.sr_pass2_cb, self.fi_cb, self.qa_cb, self.ai_cb, self.report_cb,
@@ -1466,6 +1502,10 @@ class SettingsPage(QWidget):
             self.hdr_cb.setChecked(bool(getattr(s, "hdr_enabled", False)))
             self._set_combo_by_data(self.hdr_peak_combo, int(getattr(s, "hdr_peak_nits", 1000)))
             self.ideogram_cb.setChecked(bool(getattr(s, "ideogram_enabled", False)))
+            self._set_combo_by_data(self.ai_edit_model_combo, getattr(s, "ai_edit_model", "ideogram") or "ideogram")
+            self._ai_model_prev = self.ai_edit_model_combo.currentData() or "ideogram"
+            _qg = getattr(s, "qwen_edit_guidance", 4.0)
+            self.qwen_guidance_spin.setValue(4.0 if _qg is None else float(_qg))
             _id_prompt = str(getattr(s, "ideogram_prompt", "") or "")
             if self.ideogram_prompt_edit.text() != _id_prompt:
                 self.ideogram_prompt_edit.setText(_id_prompt)
@@ -1526,6 +1566,8 @@ class SettingsPage(QWidget):
             "image_output_format": self.image_fmt_combo.currentData(),
             "image_quality": int(self.image_quality_spin.value()),
             "ideogram_enabled": bool(self.ideogram_cb.isChecked()),
+            "ai_edit_model": self.ai_edit_model_combo.currentData() or "ideogram",
+            "qwen_edit_guidance": float(self.qwen_guidance_spin.value()),
             "ideogram_prompt": self.ideogram_prompt_edit.text().strip(),
             "ideogram_variant": self.ideogram_variant_combo.currentData() or "fp8",
             "ideogram_steps": int(self.ideogram_steps_spin.value()),
@@ -1749,12 +1791,30 @@ class SettingsPage(QWidget):
             w.setEnabled(active and refine)
 
     def _sync_ideogram_state(self) -> None:
-        """The Ideogram 4.6 edit options only apply when the edit is enabled."""
+        """The AI image edit options only apply when the edit is enabled; Variant + snapback are
+        Ideogram-4.6-only, Guidance is Qwen-Image-Edit-2511-only."""
         on = self.ideogram_cb.isChecked()
-        for w in (self.ideogram_prompt_lbl, self.ideogram_prompt_edit, self.ideogram_variant_lbl,
-                  self.ideogram_variant_combo, self.ideogram_steps_lbl, self.ideogram_steps_spin,
-                  self.ideogram_seed_lbl, self.ideogram_seed_spin, self.ideogram_snapback_cb):
+        is_qwen = (self.ai_edit_model_combo.currentData() or "ideogram") == "qwen"
+        for w in (self.ai_edit_model_lbl, self.ai_edit_model_combo, self.ideogram_prompt_lbl,
+                  self.ideogram_prompt_edit, self.ideogram_steps_lbl, self.ideogram_steps_spin,
+                  self.ideogram_seed_lbl, self.ideogram_seed_spin):
             w.setEnabled(on)
+        for w in (self.ideogram_variant_lbl, self.ideogram_variant_combo, self.ideogram_snapback_cb):
+            w.setEnabled(on and not is_qwen)
+        for w in (self.qwen_guidance_lbl, self.qwen_guidance_spin):
+            w.setEnabled(on and is_qwen)
+
+    def _sync_ai_model_defaults(self) -> None:
+        """Switching the AI edit Model moves Steps to the new model's default while the spin still
+        holds the other model's default (Ideogram 12 <-> Qwen-Image-Edit 40)."""
+        new = self.ai_edit_model_combo.currentData() or "ideogram"
+        prev = getattr(self, "_ai_model_prev", new)
+        if new != prev:
+            d_prev = _AI_EDIT_STEP_DEFAULTS.get(prev, 12)
+            d_new = _AI_EDIT_STEP_DEFAULTS.get(new, 40)
+            if self.ideogram_steps_spin.value() == d_prev and d_new != d_prev:
+                self.ideogram_steps_spin.setValue(d_new)
+            self._ai_model_prev = new
 
     def _on_change(self) -> None:
         if self._loading:
@@ -1762,6 +1822,7 @@ class SettingsPage(QWidget):
         self._sync_manual()
         self._sync_face_state()
         self._sync_audio_state()
+        self._sync_ai_model_defaults()
         self._sync_ideogram_state()
         self._sync_ltx_state()
         self._sync_ws_state()

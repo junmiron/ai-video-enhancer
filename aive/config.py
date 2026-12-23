@@ -104,9 +104,14 @@ class Settings:
     ideogram_enabled: bool = False
     ideogram_prompt: str = ""  # edit instruction, e.g. "make the sky a sunset, keep everything else the same"
     ideogram_variant: str = "fp8"  # fp8 (21 GB download, default) | nf4 (14 GB, lowest VRAM)
-    ideogram_steps: int = 12  # the model's V4_6_TURBO_12 preset (12 steps, no CFG)
+    ideogram_steps: int = 12  # shared AI-edit Steps: Ideogram's V4_6_TURBO_12 preset (12) / Qwen's 40
     ideogram_seed: int = 0
-    ideogram_snapback: bool = True  # restore the pixels the edit did not change from the input
+    ideogram_snapback: bool = True  # Ideogram only: restore the pixels the edit did not change from the input
+    # AI image edit engine selector (Image tab; the group is the former "Ideogram 4.6 AI edit"):
+    # "ideogram" = Ideogram 4.6 dev (gated weights, non-commercial licence, 12 steps) or
+    # "qwen" = Qwen-Image-Edit-2511 (Apache-2.0, 20B MMDiT, NF4 transformer, 40 steps, true CFG 4.0)
+    ai_edit_model: str = "ideogram"
+    qwen_edit_guidance: float = 4.0  # Qwen-Image-Edit true_cfg_scale (the model card's value)
 
     # Artifact QA / restore (M4) — design.md §4.4 user controls
     qa_enabled: bool = True

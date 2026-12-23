@@ -259,15 +259,35 @@ run_image_pipeline`, everything else → the video pipeline (unchanged).
   (320k) | opus (192k). Events: `audio` stage → `encode` stage. Settings
   `audio_output_format`.
 - **Image** (`image_pipeline.py`): `decode_image()` (PIL, EXIF transpose, RGB);
-  optional **Ideogram 4.6 AI edit** first (`ideogram_enabled`, `ideogram_prompt`
-  required, `ideogram_variant` fp8|nf4, `ideogram_steps` 12, `ideogram_seed`,
-  `ideogram_snapback`): `aive.stages.ideogram.ideogram_edit()` runs
-  `engines/helpers/engine_ideogram.py` in `engines/venv_ideogram` (ideogram4 9.3B
-  DiT, 12 steps, no CFG, output at the input size on a 32 px grid, snapback restores
-  unedited pixels; frame must be ≥256 px per side; prompt required; cancel kills the
-  helper); weights `apps/ideogram/<variant>` are **gated** on Hugging Face
-  (`hf auth login` + licence acceptance; `ideogram_hint()` says so). The edit stage
-  emits `StageStarted(stage="ideogram")`; then
+  optional **AI image edit** first (`ideogram_enabled` = the enable switch, `ai_edit_model`
+  = engine selector `"ideogram"` (default) | `"qwen"`, `ideogram_prompt` required, shared
+  `ideogram_steps` (Ideogram 12 / Qwen 40) and `ideogram_seed`):
+  - `ai_edit_model="ideogram"` — **Ideogram 4.6 AI edit**: `ideogram_variant` fp8|nf4,
+    `ideogram_snapback`; `aive.stages.ideogram.ideogram_edit()` runs
+    `engines/helpers/engine_ideogram.py` in `engines/venv_ideogram` (ideogram4 9.3B DiT, 12 steps,
+    no CFG, output at the input size on a 32 px grid, snapback restores unedited pixels; frame
+    must be ≥256 px per side; prompt required; cancel kills the helper); weights
+    `apps/ideogram/<variant>` are **gated** on Hugging Face (`hf auth login` + licence
+    acceptance; `ideogram_hint()` says so). Events `stage="ideogram"`.
+  - `ai_edit_model="qwen"` — **Qwen-Image-Edit-2511** (`Qwen/Qwen-Image-Edit-2511`, Apache-2.0,
+    public): `aive.stages.qwen_edit.qwen_edit()` runs `engines/helpers/engine_qwen_edit.py` in
+    `engines/venv_qwen` (diffusers 0.43 `QwenImageEditPlusPipeline`, 20B MMDiT + Qwen2.5-VL-7B
+    text encoder, 40 steps, `true_cfg_scale` = `qwen_edit_guidance` 4.0, `guidance_scale` 1.0,
+    negative prompt " "; the 58 GB BF16 weights `apps/qwen/weights` are loaded with the
+    transformer quantized to 4-bit NF4 (`PipelineQuantizationConfig(quant_backend=
+    "bitsandbytes_4bit")`) and `enable_model_cpu_offload()` puts one component on the GPU at a
+    time; the pipeline generates at the input aspect at ~1 MP, the helper resizes back to the
+    input size; cancel/timeout kill the helper tree). Events `stage="qwen_edit"`. Weights setup:
+    `python engines/setup_engines.py qwen` (listed in `engines/setup_engines.py` `ENGINES`,
+    `install_qwen`, `engine_ready("qwen")`). `qwen_edit_hint()` names the setup command.
+  - Both engines share `aive.stages.ideogram._run_helper(cmd, control, timeout, what,
+    engine, tag)` (progress streaming, cancel/timeout kill tree). The UI group
+    `GROUP_IDEOGRAM` = "AI image edit (Ideogram 4.6 / Qwen-Image-Edit 2511)" holds the **Model**
+    selector (`ai_edit_model_combo`), the shared prompt/steps/seed and the engine-specific
+    controls (Variant + Snapback = Ideogram only; Guidance = Qwen only;
+    `_sync_ideogram_state` + `_sync_ai_model_defaults` move Steps 12↔40 on a model switch while
+    it still holds the other model's default).
+  Then
   the existing stage chain on a 1-frame stream with temporal stages disabled
   (`fi_enabled=False`, `depth_enabled=False`, `stereo_enabled=False`,
   `audio_enhance_enabled=False`, `scene_split=False`, `hdr_enabled=False`) —
@@ -282,8 +302,8 @@ run_image_pipeline`, everything else → the video pipeline (unchanged).
   `run_gui.main()` at start-up to clear leftovers of killed runs (fresh folders and
   `keep_workspace` are respected). Artifact reports go to `reports_dir()/<job_id>/`
   (`%APPDATA%\ai-video-enhancer\reports`), not to the temp workspace.
-  The `ideogram_*` PipelineConfig fields are in `_NON_CONTENT_FIELDS` (video jobs
-  ignore them; they never invalidate video resume). Image jobs finish on the
+  The `ideogram_*`, `ai_edit_model` and `qwen_edit_guidance` PipelineConfig fields are in
+  `_NON_CONTENT_FIELDS` (video jobs ignore them; they never invalidate video resume). Image jobs finish on the
   **Preview** page in image mode: `PreviewPage.set_image_job(src, out)` shows the
   source (before) and result (after) in the split compare widget with a
   "Before: … → After: …" header (slider/timeline hidden).

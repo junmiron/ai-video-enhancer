@@ -110,9 +110,11 @@ class PipelineConfig:
     ideogram_enabled: bool = False
     ideogram_prompt: str = ""
     ideogram_variant: str = "fp8"
-    ideogram_steps: int = 12
+    ideogram_steps: int = 12  # shared AI-edit Steps (Ideogram 12, Qwen-Image-Edit 40)
     ideogram_seed: int = 0
     ideogram_snapback: bool = True
+    ai_edit_model: str = "ideogram"  # "ideogram" | "qwen" (AI image edit engine, Image tab)
+    qwen_edit_guidance: float = 4.0  # Qwen-Image-Edit true_cfg_scale
 
     # Artifact QA / restore (M4) — design.md §4.4 user controls
     qa_enabled: bool = True
@@ -226,6 +228,10 @@ class PipelineConfig:
             ideogram_steps=int(getattr(s, "ideogram_steps", 12) or 12),
             ideogram_seed=int(getattr(s, "ideogram_seed", 0) or 0),
             ideogram_snapback=bool(getattr(s, "ideogram_snapback", True)),
+            ai_edit_model=str(getattr(s, "ai_edit_model", "ideogram") or "ideogram"),
+            qwen_edit_guidance=float(
+                4.0 if getattr(s, "qwen_edit_guidance", 4.0) is None else s.qwen_edit_guidance
+            ),
             optimized_flow=bool(getattr(s, "optimized_flow", False)),
             preclean_enabled=bool(getattr(s, "preclean_enabled", False)),
             preclean_strength=float(getattr(s, "preclean_strength", 1.0) or 1.0),
@@ -451,7 +457,7 @@ class PipelineConfig:
         "audio_sr_model", "audio_sr_steps", "audio_separator", "audio_overtone_variant", "audio_overtone_steps",
         # image-only Ideogram 4.6 edit: never affects the video pipeline's chunks
         "ideogram_enabled", "ideogram_prompt", "ideogram_variant", "ideogram_steps", "ideogram_seed",
-        "ideogram_snapback",
+        "ideogram_snapback", "ai_edit_model", "qwen_edit_guidance",
         "deflicker_enabled", "deflicker_size", "grain_enabled", "grain_strength",
         "depth_enabled", "depth_model", "depth_output", "depth_quality",
         "depth_window", "depth_post_upscale",

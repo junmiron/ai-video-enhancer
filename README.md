@@ -66,10 +66,11 @@ output on top.
   12-stem separation (slot-wise decoder patch keeps VRAM < 15 GB), **AudioSR** 48 kHz
   super-resolution with Demucs/DeFormer stems, and **Overtone** 48 kHz stereo bandwidth
   extension / codec restoration (mp3/wav/flac → m4a/flac/wav/mp3).
-- **Ideogram 4.6 dev AI image edit** (Image tab): gated HF weights (`hf auth login` +
-  licence acceptance, non-commercial), 9.3B flow-matching DiT, 12 steps, prompt-driven
-  edit before upscale/face, with a before/after preview on the Preview page; plus the
-  Outpaint LoRA for image widescreen expansion (flat-gray padded canvas → new area).
+- **AI image edit** (Image tab, one *Model* selector): **Ideogram 4.6 dev** (gated HF weights,
+  non-commercial, 9.3B flow-matching DiT, 12 steps) or **Qwen-Image-Edit-2511** (Apache-2.0,
+  20B MMDiT + Qwen2.5-VL-7B, 40 steps, true CFG 4.0, 4-bit NF4 transformer, components offloaded
+  one at a time) — prompt-driven edit before widescreen/upscale/face, with a before/after
+  preview on the Preview page; plus the Ideogram Outpaint LoRA for image widescreen expansion.
 - **Home workspace** with Video / Audio / Image tabs: drop a file and set the options
   right below it — each tab shows the Advanced options for that media type (the Video
   tab the whole page minus About, the Image tab only the image groups, the Audio tab a

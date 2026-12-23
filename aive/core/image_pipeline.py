@@ -48,29 +48,53 @@ def run_image_pipeline(
     h, w = frame.shape[:2]
     log.info("Image job: %s %dx%d -> %s", Path(input_path).name, w, h, Path(output_path).name)
 
-    # Ideogram 4.6 AI edit first (optional): edits the source image from a prompt at the same size;
-    # the frame stages (upscale / SDXL HiRes Fix / face / QA) then work on the edited image.
+    # AI image edit first (optional; ``ai_edit_model`` picks the engine): edits the source image
+    # from a prompt at the same size; the frame stages (widescreen / upscale / SDXL HiRes Fix /
+    # face / QA) then work on the edited image.  Ideogram 4.6 (gated weights) or
+    # Qwen-Image-Edit-2511 (Apache-2.0) — both are one-shot helper processes.
     if getattr(cfg, "ideogram_enabled", False):
-        from ..stages.ideogram import ideogram_edit
-
         if control.cancelled:
             raise PipelineCancelled()
-        _emit(StageStarted(stage="ideogram", total_frames=1))
-        t_ide = time.time()
-        log.info("Ideogram 4.6 edit: %s (%s, %d steps, seed %d)",
-                 str(getattr(cfg, "ideogram_prompt", ""))[:200], getattr(cfg, "ideogram_variant", "fp8"),
-                 int(getattr(cfg, "ideogram_steps", 12) or 12), int(getattr(cfg, "ideogram_seed", 0) or 0))
-        frame = ideogram_edit(
-            frame,
-            str(getattr(cfg, "ideogram_prompt", "") or ""),
-            variant=str(getattr(cfg, "ideogram_variant", "fp8") or "fp8"),
-            steps=int(getattr(cfg, "ideogram_steps", 12) or 12),
-            seed=int(getattr(cfg, "ideogram_seed", 0) or 0),
-            snapback=bool(getattr(cfg, "ideogram_snapback", True)),
-            control=control,
-        )
-        h, w = frame.shape[:2]
-        _emit(StageFinished(stage="ideogram", elapsed_s=time.time() - t_ide))
+        _edit_model = str(getattr(cfg, "ai_edit_model", "ideogram") or "ideogram")
+        if _edit_model == "qwen":
+            from ..stages.qwen_edit import qwen_edit
+
+            _emit(StageStarted(stage="qwen_edit", total_frames=1))
+            t_ide = time.time()
+            log.info("Qwen-Image-Edit-2511: %s (%d steps, seed %d, guidance %g)",
+                     str(getattr(cfg, "ideogram_prompt", ""))[:200],
+                     int(getattr(cfg, "ideogram_steps", 40) or 40),
+                     int(getattr(cfg, "ideogram_seed", 0) or 0),
+                     float(getattr(cfg, "qwen_edit_guidance", 4.0)))
+            frame = qwen_edit(
+                frame,
+                str(getattr(cfg, "ideogram_prompt", "") or ""),
+                steps=int(getattr(cfg, "ideogram_steps", 40) or 40),
+                seed=int(getattr(cfg, "ideogram_seed", 0) or 0),
+                guidance=float(getattr(cfg, "qwen_edit_guidance", 4.0)),
+                control=control,
+            )
+            h, w = frame.shape[:2]
+            _emit(StageFinished(stage="qwen_edit", elapsed_s=time.time() - t_ide))
+        else:
+            from ..stages.ideogram import ideogram_edit
+
+            _emit(StageStarted(stage="ideogram", total_frames=1))
+            t_ide = time.time()
+            log.info("Ideogram 4.6 edit: %s (%s, %d steps, seed %d)",
+                     str(getattr(cfg, "ideogram_prompt", ""))[:200], getattr(cfg, "ideogram_variant", "fp8"),
+                     int(getattr(cfg, "ideogram_steps", 12) or 12), int(getattr(cfg, "ideogram_seed", 0) or 0))
+            frame = ideogram_edit(
+                frame,
+                str(getattr(cfg, "ideogram_prompt", "") or ""),
+                variant=str(getattr(cfg, "ideogram_variant", "fp8") or "fp8"),
+                steps=int(getattr(cfg, "ideogram_steps", 12) or 12),
+                seed=int(getattr(cfg, "ideogram_seed", 0) or 0),
+                snapback=bool(getattr(cfg, "ideogram_snapback", True)),
+                control=control,
+            )
+            h, w = frame.shape[:2]
+            _emit(StageFinished(stage="ideogram", elapsed_s=time.time() - t_ide))
 
     # Images: no temporal stages (interpolation / stereo / audio) and no scene split / HDR.
     icfg = dataclasses.replace(

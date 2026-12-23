@@ -15,7 +15,8 @@ as child processes started by `aive/stages/upscale/engine_runner.py`.
 | `ltx25_x2`; widescreen `ltx_outpaint` | LTX-2.5 upscale via WanGP; widescreen generative outpainting with the In-Outpainting IC-LoRA (`ltx-2.3-22b-ic-lora-in-outpainting-0.9.safetensors`, 1.31 GB in `apps/wangp/loras/ltx2/`) | `venv_ltx` (py3.11, torch 2.10 cu130) | `apps/wangp` (models download on first use) | WanGP / LTX-2 Community licences |
 | audio mode `overtone` (`overtone_base`, `overtone_small`) | Overtone (mrfakename/overtone): 48 kHz stereo bandwidth extension / codec restoration, 2 flow-matching steps (`engine_overtone.py`) | `venv_overtone` (py3.12, torch 2.10 cu128, overtone 0.1) | `apps/overtone` (overtone-base 61.6 MB + overtone-small 37.4 MB) | Apache-2.0 |
 | audio modes `separate_sr_remix` / `separate_sr_multichannel` | Separator: Demucs 4.1 `htdemucs` (4 stems) **or** DeFormer 1.0 (`deformer_m.pt` default; `deformer_s`, `deformer_paper`, `deformer_paper_adv`) — 12 stems folded into the same 4 groups; + AudioSR 0.0.7 (`audiosr_basic`, `audiosr_speech`) | `venv_audio` (py3.11, torch 2.10 cu128 + torchaudio 2.10, numpy 1.23.5, transformers 4.30.2) | `apps/audio/hf` (2 × 6.2 GB AudioSR) + `apps/audio/deformer` (4 checkpoints, 2.0 GB; sha256-checked) + Demucs `htdemucs` on first run | MIT (AudioSR, Demucs); **DeFormer weights CC-BY-NC 4.0 (non-commercial)** |
-| Image-tab `ideogram_enabled` (`GROUP_IDEOGRAM`); widescreen `ideogram_outpaint` | Ideogram 4.6 dev AI image edit (ideogram-ai/Ideogram-4.6-dev): 9.3B single-stream flow-matching DiT, Qwen3-VL-8B text encoder, 12 steps, no CFG, snapback (`engine_ideogram.py`); the same helper runs the **Outpaint LoRA** (`ausboss/Ideogram-4.6-Dev-Outpaint-LoRA`, 212 MB in `apps/ideogram/loras/outpaint/`) — `--lora/--lora-strength/--outpaint-mask` | `venv_ideogram` (py3.12, torch 2.12.1 cu130, transformers 5.27, bitsandbytes, peft; `ideogram-4-6` from GitHub @`8d4685d`) | `apps/ideogram/fp8` (ideogram-ai/Ideogram-4.6-dev-fp8, 18.7 GB of weights, 21 GB repo) or `apps/ideogram/nf4` (Ideogram-4.6-dev-nf4, 12 GB) — **gated**: accept the licence on the model page + `hf auth login` | weights: Ideogram 4.6 Non-Commercial (commercial only < US$1M revenue); code Apache-2.0 |
+| Image-tab `ideogram_enabled` + `ai_edit_model="qwen"` (`GROUP_IDEOGRAM` "AI image edit") | Qwen-Image-Edit-2511 (Qwen/Qwen-Image-Edit-2511, Apache-2.0, public): 20B MMDiT + Qwen2.5-VL-7B text encoder, 40 steps, true CFG 4.0, NF4 transformer via bitsandbytes `PipelineQuantizationConfig` + `enable_model_cpu_offload` (`engine_qwen_edit.py`, diffusers 0.43 `QwenImageEditPlusPipeline`) | `venv_qwen` (py3.12, torch 2.12.1 cu130, diffusers 0.43.0, transformers 5.27.1, accelerate 1.16.0, bitsandbytes) | `apps/qwen/weights` (~58 GB: transformer 40.9 GB BF16 shards, text_encoder 16.6 GB, vae 0.25 GB; `snapshot_download`, public) |
+| Image-tab `ideogram_enabled` (`GROUP_IDEOGRAM`, `ai_edit_model="ideogram"`); widescreen `ideogram_outpaint` | Ideogram 4.6 dev AI image edit (ideogram-ai/Ideogram-4.6-dev): 9.3B single-stream flow-matching DiT, Qwen3-VL-8B text encoder, 12 steps, no CFG, snapback (`engine_ideogram.py`); the same helper runs the **Outpaint LoRA** (`ausboss/Ideogram-4.6-Dev-Outpaint-LoRA`, 212 MB in `apps/ideogram/loras/outpaint/`) — `--lora/--lora-strength/--outpaint-mask` | `venv_ideogram` (py3.12, torch 2.12.1 cu130, transformers 5.27, bitsandbytes, peft; `ideogram-4-6` from GitHub @`8d4685d`) | `apps/ideogram/fp8` (ideogram-ai/Ideogram-4.6-dev-fp8, 18.7 GB of weights, 21 GB repo) or `apps/ideogram/nf4` (Ideogram-4.6-dev-nf4, 12 GB) — **gated**: accept the licence on the model page + `hf auth login` | weights: Ideogram 4.6 Non-Commercial (commercial only < US$1M revenue); code Apache-2.0 |
 
 One venv per engine on purpose: RelayVSR pins `diffusers==0.37.1`, VOSR pins
 `0.35.0`, Kandinsky needs `>=0.42.0`, and WanGP needs Python 3.11 + torchaudio +
@@ -149,6 +150,19 @@ the helper scripts always run from the app's own `engines/helpers/`.)
   layers cost next to nothing. The LoRA A/B buffers are moved onto the base layer's device
   (CPU-resident buffers fail with `Expected all tensors to be on the same device ... mat2 is
   on cpu`). Cold disk cache: the same load took ~5.7 min once.
+- **Qwen-Image-Edit-2511** (Qwen/Qwen-Image-Edit-2511, Apache-2.0, public): 20B MMDiT image edit
+  with a Qwen2.5-VL-7B text encoder (`aive/stages/qwen_edit.py` -> `helpers/engine_qwen_edit.py`,
+  image edit pass before widescreen/upscale/face; selected with `ai_edit_model = "qwen"` in the
+  "AI image edit (Ideogram 4.6 / Qwen-Image-Edit 2511)" group). Model-card sampler: 40 steps,
+  true_cfg_scale 4.0, guidance_scale 1.0, negative prompt " ". BF16 weights are 57.7 GB
+  (`apps/qwen/weights`: transformer 40.9 GB in 5 shards, text_encoder 16.6 GB, vae 0.25 GB), so
+  the helper loads the transformer 4-bit NF4 (`PipelineQuantizationConfig(quant_backend=
+  "bitsandbytes_4bit", components_to_quantize=["transformer"])`, double quant, bf16 compute) and
+  calls `enable_model_cpu_offload()`: the text encoder (16.6 GB) and the quantized transformer
+  (~12 GB) take the GPU one at a time. diffusers 0.43 `QwenImageEditPlusPipeline` generates at
+  the input aspect ratio at ~1 MP (`calculate_dimensions(1024*1024, aspect)`, multiples of 16) —
+  the helper resizes the result back to the input size. Weights: `python engines/setup_engines.py
+  qwen` (public, no token).
 - **DeFormer** (facebook/DeFormer, `deformer` 1.0.0 from GitHub @ `4799017`) is an
   alternative separator for the same audio modes: 12 instrument stems
   (drums, bass, vocals, piano, ac_guitar, e_guitar, wind, pitched_perc, keys,
@@ -185,6 +199,7 @@ helpers/engine_stream.py  streaming adapter for RelayVSR / VOSR / Kandinsky (VSR
 helpers/engine_ltx.py     LTX-2.5 adapter through WanGP
 helpers/engine_outpaint.py LTX-2.5 + In-Outpainting IC-LoRA spatial outpainting (widescreen, video)
 helpers/engine_ideogram.py Ideogram 4.6 image edit + Outpaint LoRA (image widescreen, --lora/--outpaint-mask)
+helpers/engine_qwen_edit.py Qwen-Image-Edit-2511 image edit (diffusers QwenImageEditPlusPipeline, NF4 transformer)
 helpers/engine_audio.py   Demucs + AudioSR audio pipeline
 venv_<engine>/          per-engine Python venvs (gitignored)
 apps/<engine>/          engine code + weights (gitignored)

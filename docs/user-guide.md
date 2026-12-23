@@ -104,18 +104,28 @@ just convert the format. *Analyze & suggest* still works on the Audio tab.
 
 **Image tab** — the Advanced groups that apply to a single image: Upscale, SDXL HiRes
 Fix, Artifact detection & repair, Widescreen expansion (incl. the Ideogram 4.6 Outpaint
-LoRA mode), Face restoration, **Ideogram 4.6
-AI edit** and **Image output** (PNG / JPEG / WebP + quality). Its Preset combo lists the
+LoRA mode), Face restoration, **AI image edit** (Ideogram 4.6 / Qwen-Image-Edit 2511)
+and **Image output** (PNG / JPEG / WebP + quality). Its Preset combo lists the
 image presets: *Anime image x2*, *Photo restore x4*, *Old photo (face + denoise)*, *AI
 detail pass (SDXL HiRes Fix 1×)*.
 
-**Ideogram 4.6 AI edit** (image files only, runs before upscale / face): tick *Enable
-Ideogram 4.6 AI edit*, write the **Edit prompt** (describe one change, e.g. "make the sky
-a sunset, keep everything else the same"), pick the **Variant** (`fp8` — 21 GB, default,
-or `nf4` — 14 GB, lowest VRAM), **Steps** (12 is the model's preset), **Seed**, and leave
-*Keep unedited pixels exact (snapback)* on so pixels the edit did not touch are copied
-from the source. The image comes back at the same size. When the job finishes the app
-opens the **Preview** page with the before/after split view.
+**AI image edit** (image files only, runs before widescreen / upscale / face) — group
+*AI image edit (Ideogram 4.6 / Qwen-Image-Edit 2511)*: tick *Enable AI image edit*, pick the
+**Model** (**Ideogram 4.6 dev** or **Qwen-Image-Edit 2511**), write the **Edit prompt**
+(describe one change, e.g. "make the sky a sunset, keep everything else the same"), **Steps**
+(12 for Ideogram, 40 for Qwen — switching the Model moves the spin to that model's default
+unless you changed it) and **Seed**. The image comes back at the same size. When the job
+finishes the app opens the **Preview** page with the before/after split view.
+
+- **Ideogram 4.6 dev** (the former default): pick the **Variant** (`fp8` — 21 GB, default, or
+  `nf4` — 14 GB, lowest VRAM) and leave *Keep unedited pixels exact (snapback)* on so pixels
+  the edit did not touch are copied from the source.
+- **Qwen-Image-Edit 2511** (`Qwen/Qwen-Image-Edit-2511`, Apache-2.0): a 20B MMDiT with a
+  Qwen2.5-VL-7B text encoder — 40 steps, **Guidance (true CFG)** 4.0 (the card's value, with a
+  blank negative prompt). The 58 GB of BF16 weights do not fit a 32 GB card, so the
+  transformer is loaded as **4-bit NF4** and the components (text encoder → transformer → VAE)
+  share the GPU one at a time. The *Variant* and *Snapback* controls belong to Ideogram and
+  grey out for Qwen. Setup: `python engines/setup_engines.py qwen` (public weights, no login).
 
 > Speed on the RTX 5090 (fp8, 768×512, 12 steps): about **3 minutes per image** — ~2.5 min
 > loading the 17 GB of weights + ~20 s generating — peak VRAM ≈ 23 GB. The model is loaded
@@ -129,6 +139,10 @@ opens the **Preview** page with the before/after split view.
 > `HF_TOKEN`), then `python engines/setup_engines.py ideogram` (add
 > `AIVE_IDEOGRAM_VARIANT=nf4` for the nf4 weights). Without the login the job stops with
 > a hint telling you exactly this. The bf16 repo (38 GB) does not fit a 32 GB GPU.
+>
+> Qwen-Image-Edit-2511 runs in its own venv (`engines/venv_qwen`: diffusers 0.43
+> `QwenImageEditPlusPipeline` + bitsandbytes); its weights are public under Apache-2.0
+> (≈58 GB on disk) — `python engines/setup_engines.py qwen`.
 >
 > The same setup also fetches the public **Outpaint LoRA**
 > (`ausboss/Ideogram-4.6-Dev-Outpaint-LoRA`, 212 MB, into

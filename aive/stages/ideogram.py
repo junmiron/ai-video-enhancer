@@ -135,17 +135,23 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 
 
 def _run_helper(
-    cmd: list[str], control=None, timeout: float = IDEOGRAM_TIMEOUT_S, what: str = "Ideogram 4.6 edit",
+    cmd: list[str],
+    control=None,
+    timeout: float = IDEOGRAM_TIMEOUT_S,
+    what: str = "Ideogram 4.6 edit",
+    engine: str = "ideogram",
+    tag: str = "ideogram",
 ) -> tuple[int, list[str]]:
-    """Run the engine helper, streaming its output to the log; kill the tree on cancel/timeout.
+    """Run an image-engine helper, streaming its output to the log; kill the tree on cancel/timeout.
 
     Returns ``(returncode, last_lines)``; raises PipelineCancelled on a cancel request.
+    ``engine`` / ``tag`` pick the engine's venv cwd/env and the log prefix (shared with qwen_edit).
     """
-    env = _engine_env("ideogram")
+    env = _engine_env(engine)
     env.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
     t0 = time.time()
     proc = popen_hidden(
-        cmd, cwd=str(engine_app_dir("ideogram")), env=env,
+        cmd, cwd=str(engine_app_dir(engine)), env=env,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
     )
     lines: list[str] = []
@@ -162,9 +168,9 @@ def _run_helper(
                 if len(lines) > 60:
                     del lines[0]
                 if line.startswith("PROGRESS ") or line.startswith("ERROR "):
-                    log.info("[ideogram] %s", line)
+                    log.info("[%s] %s", tag, line)
                 else:
-                    log.debug("[ideogram] %s", line)
+                    log.debug("[%s] %s", tag, line)
         except Exception:  # pragma: no cover - pipe closed during shutdown
             pass
         finally:

@@ -12,6 +12,8 @@ Engines
   vosr       VOSR 2.0           (Apache-2.0)  "VisionNext" in FFmpeg Forge
   kandinsky  Kandinsky-6-SR     (MIT)         "Kandinsky Upscaler"
   ltx        LTX-2.5 via WanGP  (LTX-2 / WanGP Community licences)
+  ideogram   Ideogram 4.6 edit  (Ideogram Non-Commercial)  image edit + Outpaint LoRA
+  qwen       Qwen-Image-Edit-2511 (Apache-2.0)  image edit (NF4 transformer)
 
 Layout (created here)::
 
@@ -125,7 +127,28 @@ PYPI = "https://pypi.org/simple"
 TORCH_CU128 = "https://download.pytorch.org/whl/cu128"
 TORCH_CU130 = "https://download.pytorch.org/whl/cu130"
 
-ENGINES = ("relayvsr", "vosr", "kandinsky", "ltx", "audio", "overtone", "diffusion", "ideogram")
+ENGINES = ("relayvsr", "vosr", "kandinsky", "ltx", "audio", "overtone", "diffusion", "ideogram", "qwen")
+
+# Qwen-Image-Edit-2511 (Qwen/Qwen-Image-Edit-2511, Apache-2.0, public, no licence gate): 20B
+# MMDiT image editing from a text instruction.  BF16 weights are 57.7 GB (transformer 40.9 GB +
+# Qwen2.5-VL-7B text encoder 16.6 GB + VAE 0.25 GB) -- too big for a 32 GB card in BF16, so the
+# helper quantizes the transformer to 4-bit NF4 with bitsandbytes (diffusers
+# PipelineQuantizationConfig) and offloads the components one at a time.
+QWEN_EDIT_HF = "Qwen/Qwen-Image-Edit-2511"
+QWEN_EDIT_PATTERNS = (
+    "model_index.json",
+    "scheduler/*",
+    "transformer/config.json",
+    "transformer/diffusion_pytorch_model.safetensors.index.json",
+    "transformer/diffusion_pytorch_model-0000*.safetensors",
+    "text_encoder/config.json",
+    "text_encoder/generation_config.json",
+    "text_encoder/model.safetensors",
+    "tokenizer/*",
+    "processor/*",
+    "vae/config.json",
+    "vae/diffusion_pytorch_model.safetensors",
+)
 
 
 # -- helpers -------------------------------------------------------------------
@@ -457,6 +480,31 @@ def install_overtone(with_weights: bool) -> None:
         run([str(vp), "-c", code], cwd=app, env=env)
 
 
+def install_qwen(with_weights: bool) -> None:
+    """Qwen-Image-Edit-2511 engine (20B MMDiT + Qwen2.5-VL-7B text encoder) in its own venv.
+
+    Python 3.12 + torch 2.12.1 (cu130) + diffusers 0.43 (QwenImageEditPlusPipeline) +
+    bitsandbytes (4-bit NF4 transformer).  Weights are public (Apache-2.0).
+    """
+    vp = ensure_venv("qwen", "3.12")
+    pip("qwen", "torch==2.12.1", "torchvision==0.27.1", index=TORCH_CU130)
+    # diffusers 0.43 needs huggingface-hub >= 1.32 (do not pin hub < 1 here)
+    pip("qwen", "diffusers==0.43.0", "transformers==5.27.1", "accelerate==1.16.0", "safetensors==0.8.0",
+        "bitsandbytes>=0.48", "pillow>=10", "numpy>=1.24,<3")
+    app = APPS / "qwen"
+    app.mkdir(parents=True, exist_ok=True)
+    if not with_weights:
+        return
+    env = uv_env()
+    env["HF_HOME"] = str(app / "hf")
+    code = (
+        "from huggingface_hub import snapshot_download\n"
+        f"print(snapshot_download({QWEN_EDIT_HF!r}, allow_patterns={list(QWEN_EDIT_PATTERNS)!r}, "
+        f"local_dir={str(app / 'weights')!r}))\n"
+    )
+    run([str(vp), "-c", code], cwd=app, env=env)
+
+
 def install_ideogram(with_weights: bool) -> None:
     """Ideogram 4.6 dev image-edit engine (9.3B flow-matching DiT) in its own venv.
 
@@ -525,6 +573,7 @@ INSTALLERS = {
     "overtone": install_overtone,
     "diffusion": install_diffusion,
     "ideogram": install_ideogram,
+    "qwen": install_qwen,
 }
 
 
@@ -568,6 +617,16 @@ def engine_ready(engine: str) -> bool:
         app = APPS / "ideogram"
         return (sp / "ideogram4").exists() and any(
             (app / v / "transformer").is_dir() and (app / v / "text_encoder").is_dir() for v in ("fp8", "nf4")
+        )
+    if engine == "qwen":
+        sp = venv_dir("qwen") / "Lib" / "site-packages"
+        w = APPS / "qwen" / "weights"
+        return (
+            (sp / "diffusers").exists()
+            and (w / "model_index.json").is_file()
+            and (w / "transformer" / "config.json").is_file()
+            and (w / "text_encoder" / "model.safetensors").is_file()
+            and (w / "vae" / "diffusion_pytorch_model.safetensors").is_file()
         )
     if engine == "audio":
         hf = APPS / "audio" / "hf" / "hub"
